@@ -31,7 +31,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { api, date, download, num } from "./api";
+import { api, date, download, num, prepareWeather, warmWeather } from "./api";
 import type {
   Candidate,
   Catalog,
@@ -474,6 +474,17 @@ export default function App() {
     try {
       if (dirty && draft) await saveDesignStrict();
       const ids = all ? workspace?.designs.map((d) => d.id) || [] : [designId];
+      const sites = new Set(
+        ids
+          .map((id) => workspace?.designs.find((d) => d.id === id)?.candidate_id)
+          .filter((id): id is string => Boolean(id)),
+      );
+      for (const site of sites)
+        await prepareWeather(site, (s) =>
+          setNotice(
+            `기상자료 준비 중 ${s.ready_years}/${s.total_years}년 · 새 후보지는 Open-Meteo 무료 한도로 몇 분 걸릴 수 있어요`,
+          ),
+        );
       for (const id of ids) await mutate(`/designs/${id}/runs`);
       setHistoryId("");
       await refreshWorkspace(projectId);
@@ -644,6 +655,7 @@ export default function App() {
               candidate_id: c.id,
             })
           : null;
+      if (isNew) warmWeather(c.id);
       await refreshWorkspace(projectId);
       setCandidateId(c.id);
       if (isNew) setDesignId(d?.id || "");

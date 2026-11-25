@@ -775,6 +775,22 @@ def create_app(repository=None, seed=None):
         touch(repo, original["project_id"])
         return design
 
+    def weather_step(candidate):
+        """One bounded step of fetching a site's 30-year weather (see weather.prepare).
+
+        Kept under the hosting proxies' limits (Vercel waits 120 s for a first
+        byte); the client repeats it until complete and shows the progress.
+        """
+        try:
+            return weather.prepare(candidate["latitude"], candidate["longitude"], weather.long_term_years(),
+                                   budget_seconds=float(os.getenv("WEATHER_STEP_SECONDS", "25")))
+        except ConnectionError as error:
+            raise HTTPException(502, str(error)) from error
+
+    @app.post("/api/candidates/{identifier}/weather")
+    def prepare_weather(identifier: str, request: Request):
+        return weather_step(find(request.app.state.repo, "candidates", identifier))
+
     @app.post("/api/designs/{identifier}/runs", status_code=202)
     def start_run(identifier: str, request: Request):
         repo = request.app.state.repo
@@ -785,6 +801,11 @@ def create_app(repository=None, seed=None):
         # request-based billing, where CPU is withdrawn once the response is sent
         # and a background thread would stall mid-analysis.
         sync = os.getenv("RUN_MODE", "background").lower() == "sync"
+        if sync:
+            status = weather_step(candidate)
+            if not status["complete"]:
+                raise HTTPException(409, f"기상자료를 준비하는 중입니다({status['ready_years']}/{status['total_years']}년). "
+                                         "새 후보지는 Open-Meteo 무료 요청 한도 때문에 몇 분 걸릴 수 있습니다. 잠시 후 다시 분석하세요.")
         if not sync:
             running = [item for item in repo.list("runs") if item["status"] == "running"]
             if len(running) >= 8:

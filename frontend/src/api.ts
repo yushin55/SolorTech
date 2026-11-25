@@ -46,3 +46,40 @@ export const date = (value: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+
+export type WeatherStatus = {
+  total_years: number;
+  ready_years: number;
+  complete: boolean;
+  retry_after_s: number;
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// New sites need 30 years of hourly weather from Open-Meteo, whose free API
+// allows only so many calls a minute, so the server fetches it in short steps.
+// Repeat the step (waiting when rate-limited) until the record is complete.
+export async function prepareWeather(
+  candidateId: string,
+  onProgress?: (status: WeatherStatus) => void,
+  maxSteps = 40,
+): Promise<WeatherStatus> {
+  for (let step = 0; step < maxSteps; step++) {
+    const status = await api<WeatherStatus>(`/candidates/${candidateId}/weather`, {
+      method: "POST",
+    });
+    if (status.complete) return status;
+    onProgress?.(status);
+    if (status.retry_after_s > 0)
+      await sleep(Math.min(status.retry_after_s, 60) * 1000);
+  }
+  throw new Error(
+    "기상자료 준비가 오래 걸리고 있습니다. 받은 연도는 저장되었으니 잠시 후 다시 분석하세요.",
+  );
+}
+
+// Start fetching a new site's weather in the background while the user sets
+// up the design, so the first analysis does not wait for it.
+export function warmWeather(candidateId: string) {
+  void prepareWeather(candidateId).catch(() => undefined);
+}

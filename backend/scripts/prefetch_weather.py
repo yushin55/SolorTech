@@ -8,7 +8,9 @@ are not persistent). New sites are still fetched on first use.
 Usage: python scripts/prefetch_weather.py [extra "lat,lon" ...]
 """
 
+import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -18,15 +20,15 @@ from app.seed import seed_candidates  # noqa: E402
 
 
 def sites(extra):
-    points = []
-    for plant in kwater.load_registry():
-        if plant.get("latitude") is not None and plant.get("longitude") is not None:
-            points.append((float(plant["latitude"]), float(plant["longitude"]), plant.get("name", plant.get("id"))))
+    points = []  # demo candidates first: they are what a first visitor analyses
     try:
         for candidate in seed_candidates():
             points.append((float(candidate["latitude"]), float(candidate["longitude"]), candidate.get("name")))
-    except Exception as error:  # seed sites are optional; plants are the priority
+    except Exception as error:
         print(f"seed candidates skipped: {error}")
+    for plant in kwater.load_registry():
+        if plant.get("latitude") is not None and plant.get("longitude") is not None:
+            points.append((float(plant["latitude"]), float(plant["longitude"]), plant.get("name", plant.get("id"))))
     for value in extra:
         latitude, longitude = (float(part) for part in value.split(","))
         points.append((latitude, longitude, value))
@@ -37,19 +39,30 @@ def sites(extra):
 
 
 def main(extra):
+    """Best effort within PREFETCH_BUDGET_SECONDS (default 300): Open-Meteo's free
+    limits allow only a few 30-year sites per minute-window, so the build fetches
+    what fits (demo candidates first) and analyses fetch the rest on first use."""
     years = weather.long_term_years()
     targets = sites(extra)
-    print(f"prefetching {years[0]}–{years[-1]} for {len(targets)} grid points into {weather.CACHE_DIR}")
-    failures = 0
+    budget = float(os.getenv("PREFETCH_BUDGET_SECONDS", "300"))
+    deadline = time.monotonic() + budget
+    print(f"prefetching {years[0]}–{years[-1]} for {len(targets)} grid points into {weather.CACHE_DIR} (budget {budget:.0f}s)")
+    complete = 0
     for (latitude, longitude), name in targets.items():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            print("  budget used up; remaining sites are fetched on first analysis")
+            break
         try:
-            weather.hourly(latitude, longitude, years)
-            print(f"  ok  {latitude:.2f},{longitude:.2f}  {name}")
+            status = weather.prepare(latitude, longitude, years, budget_seconds=left, wait=True)
         except Exception as error:
-            failures += 1
             print(f"  FAIL {latitude:.2f},{longitude:.2f}  {name}: {error}")
-    print(f"done, {failures} failed")
-    return 1 if failures == len(targets) and targets else 0
+            continue
+        complete += status["complete"]
+        print(f"  {'ok  ' if status['complete'] else 'part'} {latitude:.2f},{longitude:.2f}  "
+              f"{status['ready_years']}/{status['total_years']}y  {name}")
+    print(f"done, {complete}/{len(targets)} sites complete")
+    return 0
 
 
 if __name__ == "__main__":

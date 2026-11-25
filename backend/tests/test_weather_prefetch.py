@@ -3,8 +3,20 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
+import pytest
+
 from app import weather
 from app.engine import energy
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_state(monkeypatch):
+    weather._ledger.clear()
+    weather._frames.clear()
+    monkeypatch.setattr(weather, "MINUTE_BUDGET", 1e9)
+    yield
+    weather._ledger.clear()
+    weather._frames.clear()
 
 
 def fake_download(calls):
@@ -35,7 +47,7 @@ def test_batched_years_match_single_year_files(tmp_path, monkeypatch):
     calls.clear()
     monkeypatch.setattr(weather, "CACHE_DIR", batch_dir)
     batched = weather.hourly(36.8, 127.0, years)
-    assert calls == [(date(2001, 1, 1), date(2003, 12, 31))]
+    assert calls == [(date(2001, 1, 1), date(2003, 12, 31))]  # one request (YEARS_PER_REQUEST = 3)
 
     for year in years:
         name = weather._path(*weather.grid_point(36.8, 127.0), year).name
@@ -55,7 +67,7 @@ def test_long_ranges_are_split(tmp_path, monkeypatch):
     monkeypatch.setattr(weather, "_download", fake_download(calls))
     monkeypatch.setattr(weather, "CACHE_DIR", tmp_path)
     weather.hourly(36.8, 127.0, list(range(1991, 2021)))
-    assert len(calls) == 3  # 30 years, at most 10 per request
+    assert len(calls) == 10  # 30 years, at most 3 per request (each stays well under the per-minute limit)
 
 
 def test_solar_position_is_shared_and_read_only():
@@ -77,6 +89,8 @@ def test_sync_run_mode_finishes_inside_request(tmp_path, monkeypatch):
 
     monkeypatch.setenv("RUN_MODE", "sync")
     monkeypatch.setattr(app.engine, "run_analysis", lambda snapshot: {"annual_kwh": 1})
+    monkeypatch.setattr(weather, "prepare", lambda *args, **kwargs: {"total_years": 30, "ready_years": 30,
+                                                                     "complete": True, "retry_after_s": 0.})
     repo = LocalRepository(tmp_path / "sync.sqlite3")
     repo.put("projects", {"id": "p", "name": "p", "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00"})
     repo.put("candidates", {"id": "c", "project_id": "p", "name": "c", "latitude": 36.8, "longitude": 127.0})
@@ -107,4 +121,68 @@ def test_sync_mode_startup_keeps_fresh_running_runs(tmp_path, monkeypatch):
         pass
     assert repo.get("runs", "new")["status"] == "running"
     assert repo.get("runs", "old")["status"] == "failed"
+    repo.close()
+
+
+def test_rate_limit_returns_progress_and_resumes(tmp_path, monkeypatch):
+    """A 429 mid-way keeps the years already saved and reports when to retry."""
+    calls = []
+    real = fake_download(calls)
+    state = {"limited": True}
+
+    def download(latitude, longitude, start, end):
+        if len(calls) == 1 and state["limited"]:
+            state["limited"] = False
+            raise weather.RateLimited(42)
+        return real(latitude, longitude, start, end)
+
+    monkeypatch.setattr(weather, "_download", download)
+    monkeypatch.setattr(weather, "CACHE_DIR", tmp_path)
+    years = list(range(2001, 2007))
+    first = weather.prepare(36.8, 127.0, years, budget_seconds=30)
+    assert first == {"total_years": 6, "ready_years": 3, "complete": False, "retry_after_s": 42.0}
+    second = weather.prepare(36.8, 127.0, years, budget_seconds=30)
+    assert second["complete"] and second["ready_years"] == 6
+    assert [start.year for start, _ in calls] == [2001, 2004]  # nothing fetched twice
+
+
+def test_pacing_stops_before_the_minute_limit(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(weather, "_download", fake_download(calls))
+    monkeypatch.setattr(weather, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(weather, "MINUTE_BUDGET", 100)  # one 3-year request (~78) fits, two do not
+    status = weather.prepare(36.8, 127.0, list(range(2001, 2007)), budget_seconds=30)
+    assert len(calls) == 1 and not status["complete"] and status["retry_after_s"] > 0
+
+
+def test_analysis_reports_incomplete_weather_instead_of_hanging(tmp_path, monkeypatch):
+    def always_limited(latitude, longitude, start, end):
+        raise weather.RateLimited(5)
+
+    monkeypatch.setattr(weather, "_download", always_limited)
+    monkeypatch.setattr(weather, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("WEATHER_MAX_WAIT_SECONDS", "0.2")
+    with pytest.raises(ConnectionError, match="0/3년"):
+        weather.hourly(36.8, 127.0, [2001, 2002, 2003])
+
+
+def test_sync_run_waits_for_weather_with_409(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app.store import LocalRepository
+
+    monkeypatch.setenv("RUN_MODE", "sync")
+    statuses = iter([{"total_years": 30, "ready_years": 9, "complete": False, "retry_after_s": 30.},
+                     {"total_years": 30, "ready_years": 9, "complete": False, "retry_after_s": 30.}])
+    monkeypatch.setattr(weather, "prepare", lambda *args, **kwargs: next(statuses))
+    repo = LocalRepository(tmp_path / "w.sqlite3")
+    repo.put("meta", {"id": "schema_v2"})
+    repo.put("projects", {"id": "p", "name": "p", "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00"})
+    repo.put("candidates", {"id": "c", "project_id": "p", "name": "c", "latitude": 36.8, "longitude": 127.0})
+    repo.put("designs", {"id": "d", "project_id": "p", "candidate_id": "c", "name": "d"})
+    with TestClient(create_app(repo, seed=False)) as client:
+        assert client.post("/api/candidates/c/weather").json()["ready_years"] == 9
+        response = client.post("/api/designs/d/runs")
+        assert response.status_code == 409 and "9/30년" in response.json()["detail"]
+        assert repo.list("runs") == []  # no half-started run is left behind
     repo.close()

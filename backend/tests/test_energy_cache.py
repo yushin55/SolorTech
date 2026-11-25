@@ -144,6 +144,8 @@ def test_weather_shared_through_object_store(tmp_path, monkeypatch):
 
     monkeypatch.setattr(weather, "_download", fake_download)
     monkeypatch.setattr(weather, "CACHE_DIR", tmp_path / "instance-a")
+    monkeypatch.setattr(weather, "MINUTE_BUDGET", 1e9)
+    weather._ledger.clear()
     weather._frames.clear()
     first = weather.hourly(*ASAN, [2001, 2002, 2003])
     assert len(calls) == 1 and len(remote) == 3

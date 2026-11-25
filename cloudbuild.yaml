@@ -15,7 +15,9 @@ substitutions:
   _REPOSITORY: soomyeon
   _DATA_REPO: ""                    # 필수: 비공개 데이터 레포 "소유자/레포"
   _R2_ENDPOINT: ""                  # 선택: https://<계정ID>.r2.cloudflarestorage.com
-  _R2_BUCKET: ""                    # 선택: 비우면 R2 없이 배포
+  _R2_BUCKET: ""                    # 권장: 비우면 R2 없이 배포 (인스턴스가 새로 뜰 때마다 새 지점 기상을 다시 받음)
+
+timeout: 1800s                      # 평년 기상 미리받기(최대 5분)·보정 모델 빌드 포함
 
 options:
   logging: CLOUD_LOGGING_ONLY
