@@ -58,6 +58,41 @@ def _download(latitude, longitude, start, end):
     return frame
 
 
+MAX_YEARS_PER_REQUEST = 10
+
+
+def _prefetch(latitude, longitude, years, today):
+    """Download missing complete years in a few multi-year requests.
+
+    Each year was one HTTP request before; a 30-year normal for a new site meant
+    30 sequential round trips. Consecutive missing years are fetched together
+    (at most MAX_YEARS_PER_REQUEST per call) and split back into the same
+    per-year cache files the single-year path writes, so cached content is
+    identical either way. Must be called with ``_lock`` held.
+    """
+    missing = [year for year in sorted(years) if year < today.year and not _path(latitude, longitude, year).exists()]
+    runs, run = [], []
+    for year in missing:
+        if run and (year != run[-1] + 1 or len(run) >= MAX_YEARS_PER_REQUEST):
+            runs.append(run)
+            run = []
+        run.append(year)
+    if run:
+        runs.append(run)
+    for chunk in runs:
+        if len(chunk) == 1:
+            continue  # the per-year path below handles it unchanged
+        frame = _download(latitude, longitude, date(chunk[0], 1, 1), date(chunk[-1], 12, 31))
+        # Rows are interval starts; a row belongs to the year of its interval end,
+        # exactly as a single-year request returns it.
+        owner = (frame.index + pd.Timedelta(hours=1)).year
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        for year in chunk:
+            part = frame[owner == year]
+            if len(part):
+                part.to_csv(_path(latitude, longitude, year), float_format="%.2f")
+
+
 def hourly(latitude, longitude, years):
     """Hourly interval-start frame (W/m², °C, m/s) for the given calendar years.
 
@@ -67,7 +102,10 @@ def hourly(latitude, longitude, years):
     latitude, longitude = grid_point(latitude, longitude)
     frames = []
     today = date.today()
-    for year in sorted(set(int(y) for y in years)):
+    wanted = sorted(set(int(y) for y in years))
+    with _lock:
+        _prefetch(latitude, longitude, wanted, today)
+    for year in wanted:
         if year > today.year:
             raise ValueError(f"{year}년 기상자료는 아직 없습니다.")
         path = _path(latitude, longitude, year)
