@@ -14,6 +14,8 @@ substitutions:
   _SERVICE: soomyeon-api
   _REPOSITORY: soomyeon
   _DATA_REPO: ""                    # 필수: 비공개 데이터 레포 "소유자/레포"
+  _R2_ENDPOINT: ""                  # 선택: https://<계정ID>.r2.cloudflarestorage.com
+  _R2_BUCKET: ""                    # 선택: 비우면 R2 없이 배포
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -49,23 +51,26 @@ steps:
 
   - id: deploy
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
-    entrypoint: gcloud
+    entrypoint: bash
     args:
-      - run
-      - deploy
-      - ${_SERVICE}
-      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID
-      - --region=${_REGION}
-      - --allow-unauthenticated
-      # 요청 기반 과금(무료 사용량 적용). 응답 뒤 CPU가 끊기므로 RUN_MODE=sync가 필수.
-      - --cpu-throttling
-      - --cpu=1
-      - --memory=1Gi
-      - --concurrency=8
-      - --timeout=300
-      - --min-instances=0
-      - --max-instances=3             # 비용 상한 안전장치
-      - --set-env-vars=STORAGE_BACKEND=firestore,FIRESTORE_USE_ADC=true,FIREBASE_PROJECT_ID=$PROJECT_ID,RUN_MODE=sync,ANALYSIS_WORKERS=1,SEED_DEMO=true,GEOCODING_PROVIDER=local,WATER_PROVIDER=overpass
+      - -c
+      - |
+        set -e
+        ENV="STORAGE_BACKEND=firestore,FIRESTORE_USE_ADC=true,FIREBASE_PROJECT_ID=$PROJECT_ID,RUN_MODE=sync,ANALYSIS_WORKERS=1,SEED_DEMO=true,GEOCODING_PROVIDER=local,WATER_PROVIDER=overpass"
+        EXTRA=""
+        # 선택: R2 기상 공유 캐시. _R2_BUCKET을 주면 Secret Manager의 r2-access-key-id / r2-secret-access-key를 연결한다.
+        if [ -n "${_R2_BUCKET}" ]; then
+          ENV="$$ENV,R2_ENDPOINT=${_R2_ENDPOINT},R2_BUCKET=${_R2_BUCKET}"
+          EXTRA="--set-secrets=R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest"
+        fi
+        # 요청 기반 과금(무료 사용량 적용). 응답 뒤 CPU가 끊기므로 RUN_MODE=sync가 필수.
+        # --max-instances=3: 비용 상한 안전장치.
+        gcloud run deploy ${_SERVICE} \
+          --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID \
+          --region=${_REGION} --allow-unauthenticated \
+          --cpu-throttling --cpu=1 --memory=1Gi --concurrency=8 --timeout=300 \
+          --min-instances=0 --max-instances=3 \
+          --set-env-vars="$$ENV" $$EXTRA
 
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID

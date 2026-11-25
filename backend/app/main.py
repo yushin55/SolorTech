@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from . import calibration, generation, kma, kwater, mapfeatures, regulations, roofprints, solar_regions, solartech, stations, weather
+from . import calibration, energy_cache, generation, kma, kwater, mapfeatures, regulations, roofprints, solar_regions, solartech, stations, weather
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
 from .legacy_data import readable
@@ -213,6 +213,7 @@ def create_app(repository=None, seed=None):
     async def lifespan(app):
         repo = repository or create_repository()
         app.state.repo = repo
+        energy_cache.configure(repo)
         # One run peaks near 300 MB on a 30-year record; two at once can exceed a
         # 512 MB instance. Default to one worker; raise it on larger instances.
         workers = max(1, int(os.getenv("ANALYSIS_WORKERS", "1")))
@@ -238,6 +239,7 @@ def create_app(repository=None, seed=None):
             repo.put("meta", {"id": "kwater_seeded", "created_at": now()})
         yield
         app.state.executor.shutdown(wait=True)
+        energy_cache.configure(None)
         if repository is None:
             repo.close()
 

@@ -12,12 +12,14 @@ convention. Wind is requested in m/s at 10 m.
 
 import os
 import threading
+from collections import OrderedDict
 from datetime import date
 from pathlib import Path
 
 import httpx
 import pandas as pd
 
+from . import objectstore
 from .engine.common import TIMEZONE
 
 CACHE_DIR = Path(os.getenv("WEATHER_CACHE_DIR", Path(__file__).resolve().parents[1] / "data" / "weather-cache"))
@@ -27,6 +29,10 @@ VARIABLES = {"shortwave_radiation": "ghi", "direct_normal_irradiance": "dni",
              "diffuse_radiation": "dhi", "temperature_2m": "temp_air", "wind_speed_10m": "wind_speed"}
 GRID = .1
 _lock = threading.Lock()
+# Parsed multi-year frames (≈10 MB for 30 years): parsing 30 CSV files takes
+# about a second, so keep the last two sites in memory.
+_frames = OrderedDict()
+_FRAMES_SIZE = 2
 
 
 def grid_point(latitude, longitude):
@@ -61,6 +67,23 @@ def _download(latitude, longitude, start, end):
 MAX_YEARS_PER_REQUEST = 10
 
 
+def _remote_key(path):
+    return f"weather/{path.name}"
+
+
+def _from_remote(path):
+    """Fill a local cache file from the shared R2 cache, if configured."""
+    if not objectstore.enabled():
+        return False
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    return objectstore.download(_remote_key(path), str(path))
+
+
+def _to_remote(path):
+    if objectstore.enabled():
+        objectstore.upload(path, _remote_key(path))
+
+
 def _prefetch(latitude, longitude, years, today):
     """Download missing complete years in a few multi-year requests.
 
@@ -70,7 +93,8 @@ def _prefetch(latitude, longitude, years, today):
     per-year cache files the single-year path writes, so cached content is
     identical either way. Must be called with ``_lock`` held.
     """
-    missing = [year for year in sorted(years) if year < today.year and not _path(latitude, longitude, year).exists()]
+    missing = [year for year in sorted(years) if year < today.year and not _path(latitude, longitude, year).exists()
+               and not _from_remote(_path(latitude, longitude, year))]
     runs, run = [], []
     for year in missing:
         if run and (year != run[-1] + 1 or len(run) >= MAX_YEARS_PER_REQUEST):
@@ -90,7 +114,9 @@ def _prefetch(latitude, longitude, years, today):
         for year in chunk:
             part = frame[owner == year]
             if len(part):
-                part.to_csv(_path(latitude, longitude, year), float_format="%.2f")
+                path = _path(latitude, longitude, year)
+                part.to_csv(path, float_format="%.2f")
+                _to_remote(path)
 
 
 def hourly(latitude, longitude, years):
@@ -103,7 +129,14 @@ def hourly(latitude, longitude, years):
     frames = []
     today = date.today()
     wanted = sorted(set(int(y) for y in years))
+    memo_key = (latitude, longitude, tuple(wanted), today, str(CACHE_DIR))
     with _lock:
+        cached = _frames.get(memo_key)
+        if cached is not None:
+            _frames.move_to_end(memo_key)
+            frame = cached.copy()
+            frame.attrs = dict(cached.attrs)
+            return frame
         _prefetch(latitude, longitude, wanted, today)
     for year in wanted:
         if year > today.year:
@@ -112,14 +145,17 @@ def hourly(latitude, longitude, years):
         if year == today.year:
             path = path.with_name(path.name.replace(".csv.gz", f"_to{today.isoformat()}.csv.gz"))
         with _lock:
-            if path.exists():
+            complete = year < today.year
+            if path.exists() or (complete and _from_remote(path)):
                 frame = pd.read_csv(path, index_col=0)
                 frame.index = pd.to_datetime(frame.index, utc=True).tz_convert(TIMEZONE)
             else:
-                end = date(year, 12, 31) if year < today.year else date.fromordinal(today.toordinal() - 6)
+                end = date(year, 12, 31) if complete else date.fromordinal(today.toordinal() - 6)
                 frame = _download(latitude, longitude, date(year, 1, 1), end)
                 CACHE_DIR.mkdir(parents=True, exist_ok=True)
                 frame.to_csv(path, float_format="%.2f")
+                if complete:  # partial current-year files are dated and short-lived
+                    _to_remote(path)
         frames.append(frame)
     frame = pd.concat(frames)
     frame = frame[~frame.index.duplicated(keep="first")].sort_index()
@@ -129,7 +165,13 @@ def hourly(latitude, longitude, years):
         frame = frame.dropna()
     frame.attrs.update(source=SOURCE, latitude=latitude, longitude=longitude, interval_minutes=60,
                        time_convention="start")
-    return frame
+    with _lock:
+        _frames[memo_key] = frame
+        while len(_frames) > _FRAMES_SIZE:
+            _frames.popitem(last=False)
+    result = frame.copy()
+    result.attrs = dict(frame.attrs)
+    return result
 
 
 def scale_irradiance(frame, factors):

@@ -79,6 +79,23 @@ gcloud run services describe soomyeon-api --region asia-northeast3 --format='val
 curl "$(gcloud run services describe soomyeon-api --region asia-northeast3 --format='value(status.url)')/api/health"
 ```
 
+## 5-1. (선택) R2 기상 공유 캐시
+
+새 후보지의 30년 기상(지점당 수 MB)을 Cloudflare R2에 저장해, 인스턴스가 바뀌거나 재배포해도 Open-Meteo에서 다시 받지 않게 한다.
+R2 무료 범위(저장 10GB, 쓰기 월 100만·읽기 월 1,000만 건, 전송료 없음) 안에서 충분하다. 안 해도 동작한다.
+
+1. Cloudflare 대시보드 → R2 → 버킷 만들기 (예: `soomyeon-weather`)
+2. R2 → API 토큰 관리 → **객체 읽기·쓰기** 권한, 위 버킷만 선택 → Access Key ID / Secret Access Key 발급
+3. 비밀값 저장(직접 붙여넣기) + 실행 계정 권한은 4단계에서 이미 부여됨
+
+```bash
+read -s KEY && printf '%s' "$KEY" | gcloud secrets create r2-access-key-id --data-file=- && unset KEY
+read -s KEY && printf '%s' "$KEY" | gcloud secrets create r2-secret-access-key --data-file=- && unset KEY
+
+gcloud builds submit --config cloudbuild.yaml --substitutions=\
+_DATA_REPO=소유자/데이터레포,_R2_BUCKET=soomyeon-weather,_R2_ENDPOINT=https://<계정ID>.r2.cloudflarestorage.com
+```
+
 ## 6. 프론트 연결
 
 `frontend/vercel.json`의 `/api/:path*` 목적지를 위 주소로 바꾸고 커밋 → Vercel 재배포.
@@ -101,14 +118,27 @@ curl "$(gcloud run services describe soomyeon-api --region asia-northeast3 --for
 | Cloud Run | 월 vCPU 18만 초, 메모리 36만 GiB초, 요청 200만 건 | 분석이 하루 수천 건 수준이 되어야 넘음 |
 | Cloud Build | 월 2,500분 (기본 e2-standard-2 머신만) | 빌드 머신을 바꾸면 분당 과금 |
 | Artifact Registry | 저장 0.5GB | 1GB당 월 0.10달러 → 정리 정책으로 최신 2개만 유지 |
-| Firestore | 저장 1GiB, 하루 읽기 5만·쓰기 2만 | 초과분만 과금 |
-| Secret Manager | 소량 무료 | 토큰 1개라 사실상 0 |
+| Firestore | 저장 1GiB, 하루 읽기 5만·쓰기 2만 | 발전량 캐시는 건당 약 100KB·읽기 2회라 여유 |
+| Secret Manager | 소량 무료 | 토큰 1~3개라 사실상 0 |
+| Cloudflare R2 (선택) | 저장 10GB, 쓰기 월 100만·읽기 월 1,000만 건, 전송료 없음 | 지점당 수 MB라 수천 지점까지 무료 |
 - Render의 SQLite 데이터는 옮기지 않는다(원래 재배포마다 초기화됨). 데모 프로젝트는 첫 기동 때 Firestore에 다시 만들어진다.
+
+## 분석이 빨라지는 원리
+
+| 단계 | 저장 위치 | 효과 |
+| --- | --- | --- |
+| 발전량(③) 계산 결과 | 메모리 + Firestore (`solar_energy_cache`) | 위치·설비·기상 기간이 같으면 재계산 없음. 공사비·단가만 바꾼 재분석은 약 0.1초 |
+| 30년 기상 (파싱된 표) | 메모리 (최근 2개 지점) | 같은 지점에서 설비만 바꾼 재분석은 파일을 다시 읽지 않음 |
+| 30년 기상 (원본 파일) | 이미지(기준 발전소·데모) + R2(새 지점, 선택) | 새 후보지도 한 번 받은 뒤에는 다운로드 없음 |
+| 태양 위치 | 메모리 | 한 분석 안에서 3번 하던 계산을 1번으로 |
+
+CPU 1코어 측정(30년, 기상 파일은 로컬 캐시): 첫 분석 6.2초 → 3.3초, 공사비 수정 후 재분석 6.1초 → 0.11초, 용량 수정 후 재분석 6.2초 → 0.9초.
+캐시는 같은 입력에만 쓰이므로 결과는 캐시 사용 여부와 관계없이 같다(테스트로 확인). 엔진·pvlib 버전이 바뀌면 자동으로 새로 계산한다.
 
 ## 알아둘 점
 
 - **첫 요청 지연**: 요청이 없으면 인스턴스가 0대가 되므로 그 뒤 첫 요청은 기동 시간(수 초)이 더 걸린다.
-- **새 후보지**: 이미지에 없는 지역은 첫 분석 때 30년 기상을 받는다(최대 10년씩 3번 요청). 같은 인스턴스가 살아 있는 동안은 다시 받지 않는다.
+- **새 후보지**: 이미지에 없는 지역은 첫 분석 때 30년 기상을 받는다(최대 10년씩 3번 요청). R2를 켜면 그 뒤로는 어느 인스턴스에서도 다시 받지 않는다.
 - **Firestore 무료 한도**: 하루 읽기 5만 회. 작업공간 새로고침이 문서를 여러 개 읽으므로, 사용자가 많아지면 콘솔 사용량을 확인한다.
 - **비용 상한**: `cloudbuild.yaml`에서 `--max-instances=3`으로 동시 인스턴스를 제한했다.
 - Render로 돌아가야 하면 `render.yaml`은 그대로 동작한다(`RUN_MODE` 기본값은 background).
