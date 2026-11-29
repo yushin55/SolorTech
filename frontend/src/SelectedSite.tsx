@@ -152,6 +152,6 @@ export default function SelectedSite({ site, regionPoint, siteType, savedName, s
     </>}
     {!hasSelection && !loading && <div className="selected-site-empty"><strong>지도에서 부지 또는 지역을 클릭하세요</strong>
       <button className="btn block" onClick={onZoom}>부지 경계가 보이도록 확대</button></div>}
-    {error && <p className="rank-note">{error}</p>}
+    {error && <p className="rank-note selected-site-warning">{error}</p>}
   </section>;
 }

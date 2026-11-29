@@ -3836,3 +3836,23 @@ strong.negative {
   .climate-site-step > .climate-controls { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; }
   .climate-site-step > .site-primary-map { grid-column: 2; grid-row: 1; }
 }
+
+/* 경계 그리기 안내·저장 버튼: 상단 검색창과 겹치지 않도록 지도 왼쪽 아래에, 좁으면 줄바꿈 */
+.climate-map .map-hint {
+  top: auto;
+  bottom: 52px;
+  left: 16px;
+  right: 70px;
+  transform: none;
+  width: auto;
+  max-width: 560px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+.climate-map .map-hint span { flex: 1 1 200px; }
+.climate-map .map-hint .btn { min-height: 30px; font-size: 11px; }
+/* 상단 검색·도구 줄이 좁으면 두 줄로 */
+.climate-map > .map-toolbar { flex-wrap: wrap; row-gap: 6px; }
+.climate-map .map-search { min-width: 200px; }
+/* 선택 결과 안내 문구가 패널 가장자리에 붙지 않게 */
+.climate-summary .selected-site-warning { padding: 0 17px 16px; }
