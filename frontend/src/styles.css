@@ -3879,3 +3879,5 @@ strong.negative {
 .siting-basis li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .link-button { border: 0; background: none; padding: 0; color: #0a6fb0; font-size: 10px; cursor: pointer; text-decoration: underline; min-height: 0; }
 .law-text { flex-basis: 100%; white-space: pre-wrap; font-size: 10px; line-height: 1.6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 5px; padding: 6px; max-height: 220px; overflow: auto; margin: 4px 0; font-family: inherit; }
+.climate-siting { padding: 18px 16px; }
+.climate-siting .siting-review { border-bottom: 0; }

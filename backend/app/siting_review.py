@@ -189,6 +189,43 @@ def setback_item(site, ordinance, site_type, project):
 
 # ------------------------------------------------------------ 경사도 (항목 8)
 
+OPENTOPO_URL = "https://api.opentopodata.org/v1/srtm90m"
+_heights = OrderedDict()
+
+
+def elevations(lat, lon):
+    """Ground heights (m) for up to 100 points: Open-Meteo (Copernicus 90 m), else OpenTopoData (SRTM 90 m).
+
+    Both are free and key-less; Open-Meteo answers 429 when the shared server IP
+    is over its quota, so the second provider keeps the slope check working.
+    """
+    key = tuple(round(v, 5) for v in (*lat, *lon))
+    with _lock:
+        if key in _heights:
+            return _heights[key]
+    try:
+        response = httpx.get(ELEVATION_URL, params={"latitude": ",".join(f"{v:.6f}" for v in lat),
+                                                    "longitude": ",".join(f"{v:.6f}" for v in lon)}, timeout=15)
+        response.raise_for_status()
+        heights = [float(v) for v in response.json()["elevation"]]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+        first = error.__class__.__name__
+        try:
+            response = httpx.get(OPENTOPO_URL, params={"locations": "|".join(f"{a:.6f},{b:.6f}" for a, b in zip(lat, lon))},
+                                 timeout=20)
+            response.raise_for_status()
+            heights = [float(row["elevation"]) for row in response.json()["results"]]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as second:
+            raise ValueError(f"표고 자료 서버 응답 없음(Open-Meteo {first}, OpenTopoData {second.__class__.__name__})") from second
+    if len(heights) != len(lat):
+        raise ValueError("표고 자료 개수가 맞지 않습니다.")
+    with _lock:
+        _heights[key] = heights
+        while len(_heights) > 256:
+            _heights.popitem(last=False)
+    return heights
+
+
 def site_slope(site):
     """Mean slope (degrees) over the site from Copernicus 90 m DEM samples (Open-Meteo elevation API)."""
     local = _projected(site)
@@ -204,10 +241,7 @@ def site_slope(site):
     back = Transformer.from_crs("EPSG:5186", "EPSG:4326", always_xy=True)
     grid = [(x, y) for y in ys for x in xs]
     lon, lat = back.transform([p[0] for p in grid], [p[1] for p in grid])
-    response = httpx.get(ELEVATION_URL, params={"latitude": ",".join(f"{v:.6f}" for v in lat),
-                                                "longitude": ",".join(f"{v:.6f}" for v in lon)}, timeout=15)
-    response.raise_for_status()
-    z = np.array(response.json()["elevation"], dtype=float).reshape(len(ys), len(xs))
+    z = np.array(elevations(lat, lon), dtype=float).reshape(len(ys), len(xs))
     dz_dy, dz_dx = np.gradient(z, step, step)
     slope = np.degrees(np.arctan(np.hypot(dz_dx, dz_dy)))
     inside = [slope[i, j] for i, y in enumerate(ys) for j, x in enumerate(xs) if local.buffer(step / 2).covers(Point(x, y))]

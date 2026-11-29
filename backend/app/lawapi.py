@@ -64,12 +64,14 @@ def article(law_name, article_no):
         with httpx.Client(timeout=10) as client:
             found = client.get(SEARCH_URL, params={"OC": oc, "target": "law", "type": "JSON", "query": law_name})
             found.raise_for_status()
-            laws = (found.json().get("LawSearch") or {}).get("law") or []
+            payload = found.json()
+            laws = ((payload.get("LawSearch") or {}).get("law") or []) if isinstance(payload, dict) else []
             laws = laws if isinstance(laws, list) else [laws]
             plain = re.sub(r"[\sㆍ·]", "", law_name)
             match = next((row for row in laws if re.sub(r"[\sㆍ·]", "", row.get("법령명한글", "")) == plain), None)
             if match is None:
-                raise ValueError("법령을 찾지 못했습니다.")
+                # Unregistered IP/domain or a wrong key comes back as a short message, not a list.
+                raise ValueError(f"법령을 찾지 못했습니다 (응답: {found.text[:160]})")
             body = client.get(SERVICE_URL, params={"OC": oc, "target": "law", "type": "JSON",
                                                    "MST": match.get("법령일련번호"), "JO": jo})
             body.raise_for_status()

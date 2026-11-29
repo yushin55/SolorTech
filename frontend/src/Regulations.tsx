@@ -11,8 +11,8 @@ type MapData = Catalog & { status: string; warning: string | null; results: { id
 type Check = { status: string; warning: string | null; basis?: string; items: (Layer & { status: "overlap" | "clear" | "unknown" })[] };
 export type RegulationTarget = { name: string; latitude: number; longitude: number; geometry: Polygon | null; siteType?: SiteType | null };
 
-export default function Regulations({ map, target, hiddenPanel = false, showLayers = false }: {
-  map: L.Map | null; target: RegulationTarget | null; hiddenPanel?: boolean; showLayers?: boolean;
+export default function Regulations({ map, target, hiddenPanel = false, showLayers = false, showReview = true }: {
+  map: L.Map | null; target: RegulationTarget | null; hiddenPanel?: boolean; showLayers?: boolean; showReview?: boolean;
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [enabled, setEnabled] = useState(true);
@@ -97,7 +97,7 @@ export default function Regulations({ map, target, hiddenPanel = false, showLaye
   const unknown = check?.items.filter((item) => item.status === "unknown").length || 0;
   return (
     <section className="regulation-panel" aria-label="규제지역 확인" hidden={hiddenPanel}>
-      {target && !hiddenPanel && <SitingReview target={target} />}
+      {target && !hiddenPanel && showReview && <SitingReview target={target} />}
       <div className="rank-head"><h4>규제요인</h4><span>경기도 공식 자료</span></div>
       <label className="regulation-switch">
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />규제지역 표시

@@ -109,3 +109,22 @@ def test_law_article_without_key_returns_link(monkeypatch):
     monkeypatch.delenv("LAW_API_OC", raising=False)
     result = lawapi.article("전기사업법", "제7조")
     assert result["url"].endswith("/전기사업법/제7조") and "error" in result
+
+
+def test_elevation_falls_back_to_second_provider(monkeypatch):
+    import httpx
+
+    calls = []
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append(url)
+        request = httpx.Request("GET", url)
+        if "open-meteo" in url:
+            return httpx.Response(429, request=request)
+        count = len(params["locations"].split("|"))
+        return httpx.Response(200, request=request, json={"results": [{"elevation": 10.0 + i} for i in range(count)]})
+
+    monkeypatch.setattr(siting_review.httpx, "get", fake_get)
+    siting_review._heights.clear()
+    assert siting_review.elevations([36.1, 36.2], [127.1, 127.2]) == [10.0, 11.0]
+    assert any("opentopodata" in url for url in calls)

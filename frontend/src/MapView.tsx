@@ -17,6 +17,8 @@ import type {
 } from "./types";
 import MapSearch from "./MapSearch";
 import Regulations from "./Regulations";
+import type { RegulationTarget } from "./Regulations";
+import SitingReview from "./SitingReview";
 import SelectedSite from "./SelectedSite";
 import FacilityPopup from "./FacilityPopup";
 import type { MapFacility } from "./FacilityPopup";
@@ -1022,6 +1024,15 @@ export default function MapView({
     setTarget(null);
   }
   const drawing = mode === "polygon" || mode === "exclusion";
+  const regulationTarget: RegulationTarget | null = activeFacility ? {
+    name: activeFacility.name, latitude: activeFacility.latitude, longitude: activeFacility.longitude, geometry: null,
+  } : picked ? {
+    name: waterName(picked), latitude: picked.latitude, longitude: picked.longitude, geometry: picked.geometry, siteType: pickedType,
+  } : regionPoint ? { name: "선택 위치", latitude: regionPoint.latitude, longitude: regionPoint.longitude, geometry: null }
+    : pickedPoint ? { name: "선택 좌표", ...pickedPoint, geometry: null } : candidate ? {
+      name: candidate.name, latitude: candidate.latitude, longitude: candidate.longitude, geometry: candidate.geometry,
+      siteType: candidate.site_type,
+    } : null;
   const regulationPanel = <><div className="climate-layer-controls" hidden={!climateMode}>
     <h3>{climateMode === "generation" ? "기존 태양광 시설" : "지도 표시 설정"}</h3>
     <p className="climate-control-caption">시설 유형</p>
@@ -1037,15 +1048,7 @@ export default function MapView({
       <i className="boundary-key" style={{ background: FIND[kind].fill }} />{FIND[kind].label}<span>{layers[kind]?.total ?? "—"}</span></label>)}
     <label className="climate-opacity">경계 채우기<input aria-label="부지 경계 불투명도" type="range" min={0} max={80} value={overlayOpacity} onChange={(e) => setOverlayOpacity(Number(e.target.value))} /><span>{overlayOpacity}%</span></label>
     {climateMode === "potential" && <p className="climate-control-note">지도의 경계를 선택하면 해당 부지의 설치 잠재량을 계산합니다.</p>}
-  </div><Regulations map={ready ? map.current : null} hiddenPanel={!!climateMode && climateMode !== "regulations"} showLayers target={activeFacility ? {
-    name: activeFacility.name, latitude: activeFacility.latitude, longitude: activeFacility.longitude, geometry: null,
-  } : picked ? {
-    name: waterName(picked), latitude: picked.latitude, longitude: picked.longitude, geometry: picked.geometry, siteType: pickedType,
-  } : regionPoint ? { name: "선택 위치", latitude: regionPoint.latitude, longitude: regionPoint.longitude, geometry: null }
-    : pickedPoint ? { name: "선택 좌표", ...pickedPoint, geometry: null } : candidate ? {
-      name: candidate.name, latitude: candidate.latitude, longitude: candidate.longitude, geometry: candidate.geometry,
-      siteType: candidate.site_type,
-    } : null} /></>;
+  </div><Regulations map={ready ? map.current : null} hiddenPanel={!!climateMode && climateMode !== "regulations"} showLayers showReview={!climateMode} target={regulationTarget} /></>;
   const facilityCandidate: Candidate | null = activeFacility ? { id: activeFacility.id, project_id: "", name: activeFacility.name,
     latitude: activeFacility.latitude, longitude: activeFacility.longitude, geometry: null, exclusions: [], grid_point: null,
     cable_distance_m: null, water_depth_m: null, water_level_m: null,
@@ -1234,7 +1237,8 @@ export default function MapView({
         )}
       </div>
       <aside className={`rank-panel${climateMode ? " climate-summary" : ""}`} aria-label="선택 부지 상세 정보" ref={infoPanel}>
-        {climateMode === "regulations" ? <div className="climate-regulation-intro"><span>REGULATION CHECK</span><h3>선택 부지 규제 검토</h3><p>지도에서 경계를 선택하면 왼쪽 패널에서 전체 경계의 규제 중첩을 확인합니다.</p><ol><li>지도에서 부지 선택</li><li>규제 중첩·미확인 항목 확인</li><li>자료 출처에서 상세 조건 확인</li></ol><small>규제자료는 경기도 제공 범위입니다. 미확인 지역을 설치 가능으로 판정하지 않습니다.</small></div>
+        {climateMode === "regulations" && regulationTarget ? <div className="climate-siting"><SitingReview target={regulationTarget} /></div>
+          : climateMode === "regulations" ? <div className="climate-regulation-intro"><span>REGULATION CHECK</span><h3>선택 부지 규제 검토</h3><p>지도에서 경계를 선택하면 왼쪽 패널에서 전체 경계의 규제 중첩을 확인합니다.</p><ol><li>지도에서 부지 선택</li><li>규제 중첩·미확인 항목 확인</li><li>자료 출처에서 상세 조건 확인</li></ol><small>규제자료는 경기도 제공 범위입니다. 미확인 지역을 설치 가능으로 판정하지 않습니다.</small></div>
           : <SelectedSite {...selectionProps} key={picked ? `${picked.findKind}/${picked.id}` : regionPoint ? `${regionPoint.latitude}/${regionPoint.longitude}` : activeFacility?.id || candidate?.id || "no-selection"}
               summaryOnly={!!climateMode} tab={climateMode || selectionProps.tab} />}
 
