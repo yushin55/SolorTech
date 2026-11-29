@@ -3829,3 +3829,10 @@ strong.negative {
 .team-model small {
   color: #6b7280;
 }
+
+/* 1400px 이하의 일반 후보지 화면 규칙(.site-primary-map { grid-row: 1 })이 지도 작업공간에도
+   적용되면 지도가 왼쪽 좁은 칸(200~224px)으로 밀려 보이지 않는다. 지도 화면은 칸 위치를 고정한다. */
+@media (min-width: 761px) {
+  .climate-site-step > .climate-controls { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; }
+  .climate-site-step > .site-primary-map { grid-column: 2; grid-row: 1; }
+}
