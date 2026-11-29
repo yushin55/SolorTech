@@ -5,7 +5,9 @@ Results are mapped features, not surveyed shorelines; water level changes the
 real surface area through the year.
 """
 
+import base64
 import copy
+import gzip
 import json
 import math
 import os
@@ -254,7 +256,47 @@ def _cache_path(key, prefix):
     return directory / ("_".join(f"{v:.2f}" if prefix else f"{v:.1f}" for v in key) + ".json")
 
 
-def _read_disk(key, prefix=""):
+# Shared map-boundary cache: Render's disk is wiped on every deploy, so map cells
+# are also kept in the app repository when it is persistent (Firestore Spark).
+# One cell is one document (gzip + base64); cells over ~900 KB stay disk-only.
+STORE_KIND = "map_cache"
+STORE_LIMIT = 900_000
+_store = None
+
+
+def configure_store(repository):
+    global _store
+    _store = repository
+
+
+def _store_id(key, prefix):
+    return f"{prefix or 'water'}:" + "_".join(f"{v:.2f}" for v in key)
+
+
+def _read_store(key, prefix):
+    if _store is None:
+        return None
+    try:
+        record = _store.get(STORE_KIND, _store_id(key, prefix))
+        if not record or time.time() - float(record.get("saved_at", 0)) >= DISK_TTL:
+            return None
+        return json.loads(gzip.decompress(base64.b64decode(record["data"])).decode("utf-8"))
+    except Exception:  # quota, network, corrupt record: a cache miss
+        return None
+
+
+def _write_store(key, rows, prefix):
+    if _store is None:
+        return
+    try:
+        data = base64.b64encode(gzip.compress(json.dumps(rows, ensure_ascii=False).encode("utf-8"))).decode("ascii")
+        if len(data) <= STORE_LIMIT:
+            _store.put(STORE_KIND, {"id": _store_id(key, prefix), "saved_at": time.time(), "data": data})
+    except Exception:
+        pass
+
+
+def _read_local(key, prefix):
     path = _cache_path(key, prefix)
     try:
         if time.time() - path.stat().st_mtime < DISK_TTL:
@@ -264,7 +306,7 @@ def _read_disk(key, prefix=""):
     return None
 
 
-def _write_disk(key, rows, prefix=""):
+def _write_local(key, rows, prefix):
     try:
         path = _cache_path(key, prefix)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -273,6 +315,20 @@ def _write_disk(key, rows, prefix=""):
         temporary.replace(path)
     except OSError:
         pass  # A read-only data folder only costs a repeat download.
+
+
+def _read_disk(key, prefix=""):
+    rows = _read_local(key, prefix)
+    if rows is None:
+        rows = _read_store(key, prefix)
+        if rows is not None:
+            _write_local(key, rows, prefix)
+    return rows
+
+
+def _write_disk(key, rows, prefix=""):
+    _write_local(key, rows, prefix)
+    _write_store(key, rows, prefix)
 
 
 def _rows_for(key, prefix="", query=_query, parse=_parse, subject="수면"):

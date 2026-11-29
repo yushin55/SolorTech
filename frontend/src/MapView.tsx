@@ -1040,10 +1040,11 @@ export default function MapView({
   </div><Regulations map={ready ? map.current : null} hiddenPanel={!!climateMode && climateMode !== "regulations"} showLayers target={activeFacility ? {
     name: activeFacility.name, latitude: activeFacility.latitude, longitude: activeFacility.longitude, geometry: null,
   } : picked ? {
-    name: waterName(picked), latitude: picked.latitude, longitude: picked.longitude, geometry: picked.geometry,
+    name: waterName(picked), latitude: picked.latitude, longitude: picked.longitude, geometry: picked.geometry, siteType: pickedType,
   } : regionPoint ? { name: "선택 위치", latitude: regionPoint.latitude, longitude: regionPoint.longitude, geometry: null }
     : pickedPoint ? { name: "선택 좌표", ...pickedPoint, geometry: null } : candidate ? {
       name: candidate.name, latitude: candidate.latitude, longitude: candidate.longitude, geometry: candidate.geometry,
+      siteType: candidate.site_type,
     } : null} /></>;
   const facilityCandidate: Candidate | null = activeFacility ? { id: activeFacility.id, project_id: "", name: activeFacility.name,
     latitude: activeFacility.latitude, longitude: activeFacility.longitude, geometry: null, exclusions: [], grid_point: null,

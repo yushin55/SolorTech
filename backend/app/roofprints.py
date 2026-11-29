@@ -14,7 +14,9 @@ from . import sitefinder, waterbodies as osm
 
 RELEASE = "2026-11-18.0"
 ATTRIBUTION = "Overture Maps Foundation · 건축물 외곽"
-CACHE = f"overture-buildings-{RELEASE}"
+CACHE = f"overture-buildings-v2-{RELEASE}"  # v2: building "use" (residential/other/unknown)
+RESIDENTIAL = {"residential", "house", "detached", "semidetached_house", "terrace", "bungalow", "apartments",
+               "dormitory", "farm", "cabin", "houseboat", "static_caravan"}
 _read_lock = Lock()
 
 
@@ -80,6 +82,8 @@ def _features(raw):
             attribution += " · Qian Shi et al., East Asian Buildings (CC BY 4.0)"
         elif root.get("dataset"):
             attribution += f" · {root['dataset']}"
+        classes = {value for value in (row["class"], row["subtype"]) if value}
+        use = "residential" if classes & RESIDENTIAL else "other" if classes else "unknown"
         polygons = geometry.geoms if geometry.geom_type == "MultiPolygon" else [geometry]
         for index, polygon in enumerate(sorted(polygons, key=lambda p: p.area, reverse=True)):
             polygon = osm._fit(polygon, preserve_small_holes=True)
@@ -87,7 +91,7 @@ def _features(raw):
                 continue
             point = polygon.representative_point()
             yield {"id": f"{identifier}-{index}" if index else identifier, "name": name, "kind": kind,
-                   "feature_type": "building", "data_source": attribution, "geometry": mapping(polygon),
+                   "feature_type": "building", "use": use, "data_source": attribution, "geometry": mapping(polygon),
                    "area_m2": round(osm._area_m2(orient_polygons(polygon)), 1), "latitude": point.y, "longitude": point.x,
                    "building_info": {"address": None, "levels": str(row["num_floors"]) if row["num_floors"] else None,
                                      "height": f"{row['height']:g}" if row["height"] else None, "roof_shape": row["roof_shape"]}}

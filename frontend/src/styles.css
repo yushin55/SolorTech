@@ -3856,3 +3856,26 @@ strong.negative {
 .climate-map .map-search { min-width: 200px; }
 /* 선택 결과 안내 문구가 패널 가장자리에 붙지 않게 */
 .climate-summary .selected-site-warning { padding: 0 17px 16px; }
+
+/* 입지 1차 판정 */
+.siting-review { display: grid; gap: 8px; padding-bottom: 14px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.siting-review h5 { margin: 8px 0 3px; font-size: 11px; color: #4b6475; }
+.siting-review ul { margin: 0; padding-left: 16px; font-size: 11px; line-height: 1.7; }
+.siting-overall { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; padding: 10px; border-radius: 8px; background: #f3f6f8; }
+.siting-overall small { grid-column: 1 / -1; color: #6b7f8d; font-size: 10px; }
+.siting-overall strong { font-size: 13px; }
+.siting-disclaimer { font-size: 10px; color: #8a5a00; background: #fff8e6; border: 1px solid #f3dfae; border-radius: 6px; padding: 7px 9px; line-height: 1.6; }
+.siting-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.siting-items > li { border: 1px solid #e3e9ee; border-radius: 7px; padding: 6px 8px; background: white; font-size: 11px; }
+.siting-items summary { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.siting-items p { margin: 6px 0 0; line-height: 1.6; color: #36505f; }
+.grade-chip { display: inline-block; min-width: 58px; text-align: center; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 700; letter-spacing: .3px; color: white; background: #94a3b8; }
+.grade-BLOCK .grade-chip { background: #dc2626; }
+.grade-COND .grade-chip { background: #ea580c; }
+.grade-CONSULT .grade-chip { background: #d97706; }
+.grade-CHECK .grade-chip { background: #2563eb; }
+.grade-PASS .grade-chip { background: #16a34a; }
+.grade-INFO .grade-chip { background: #64748b; }
+.siting-basis li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.link-button { border: 0; background: none; padding: 0; color: #0a6fb0; font-size: 10px; cursor: pointer; text-decoration: underline; min-height: 0; }
+.law-text { flex-basis: 100%; white-space: pre-wrap; font-size: 10px; line-height: 1.6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 5px; padding: 6px; max-height: 220px; overflow: auto; margin: 4px 0; font-family: inherit; }

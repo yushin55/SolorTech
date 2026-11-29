@@ -1,0 +1,388 @@
+"""태양광 입지 1차 판정 (항목 1~12).
+
+Rules follow the team's 「태양광 입지판정 법령정리 웹개발용」 25판 (2026-11-27). Every
+result is a *1차 검토 결과*: data that is missing or not yet connected is reported
+as CHECK, never as PASS. Grades: BLOCK > COND > CONSULT > CHECK > PASS (INFO is
+shown but never decides the overall result).
+"""
+
+import logging
+import math
+import os
+import threading
+import time
+from collections import OrderedDict
+from datetime import date
+
+import httpx
+import numpy as np
+from pyproj import Transformer
+from shapely.geometry import Point, shape
+from shapely.ops import transform
+
+from . import geocoding, regulations, roofprints, siting_ordinances
+
+logger = logging.getLogger(__name__)
+RANK = {"BLOCK": 5, "COND": 4, "CONSULT": 3, "CHECK": 2, "PASS": 1, "INFO": 0}
+LABELS = {"BLOCK": "설치 불가", "COND": "조건부 가능", "CONSULT": "기관 협의·심의 필요",
+          "CHECK": "조례·현장 확인 필요", "INFO": "참고", "PASS": "문제 없음"}
+DISCLAIMER = ("1차 검토 결과입니다. 개발행위허가 등은 허가권자의 재량 판단이 들어가므로 최종 허가 여부는 "
+              "해당 시·군 사전협의로 확인해야 합니다. 법률 자문이 아닙니다.")
+AS_OF = "2026-11-23"
+SOURCE = siting_ordinances.SOURCE
+LAW_URL = "https://www.law.go.kr/법령/{law}/{article}"
+REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
+ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
+_to_5186 = Transformer.from_crs("EPSG:4326", "EPSG:5186", always_xy=True).transform
+_lock = threading.Lock()
+_places = OrderedDict()
+_last_reverse = 0.
+
+
+def law(name, article):
+    return {"law": name, "article": article, "url": LAW_URL.format(law=name, article=article)}
+
+
+RE_LAW = "재생에너지개발ㆍ이용ㆍ보급촉진법"
+RE_DECREE = "재생에너지개발ㆍ이용ㆍ보급촉진법시행령"
+
+
+def item(number, name, result, reason, basis=(), conditions=(), manual=(), submit_to=None, data=()):
+    return {"id": number, "name": name, "result": result, "label": LABELS[result], "reason": reason,
+            "legal_basis": list(basis), "conditions_to_pass": list(conditions), "needs_manual_check": list(manual),
+            "submit_to": submit_to, "data_sources": list(data)}
+
+
+# ------------------------------------------------------------ 시·군 식별
+
+def _province_city(address):
+    province = address.get("province") or address.get("state") or ""
+    city = address.get("city") or address.get("county") or address.get("town") or ""
+    if siting_ordinances.province_key(province) in siting_ordinances.METROPOLITAN:
+        city = siting_ordinances.province_key(province)
+    return province, city
+
+
+def _nearest_city(latitude, longitude):
+    best = None
+    for province, rows in geocoding._CITIES.items():
+        for row in rows.split(";"):
+            name, lat, lon = row.split(",")
+            distance = math.hypot((float(lat) - latitude) * 111, (float(lon) - longitude) * 89)
+            if best is None or distance < best[0]:
+                best = (distance, province, name)
+    return best
+
+
+def locate(latitude, longitude):
+    """(province, city, basis) for a coordinate. Nominatim reverse, else the nearest city centre."""
+    global _last_reverse
+    key = (round(latitude, 3), round(longitude, 3))
+    with _lock:
+        if key in _places:
+            return _places[key]
+    found = None
+    if os.getenv("SITING_REVERSE_GEOCODER", "nominatim").lower() == "nominatim":
+        try:
+            with _lock:
+                wait = 1.05 - (time.monotonic() - _last_reverse)
+                if wait > 0:
+                    time.sleep(wait)
+                _last_reverse = time.monotonic()
+            response = httpx.get(REVERSE_URL, params={"lat": latitude, "lon": longitude, "format": "jsonv2",
+                                                      "zoom": 10, "accept-language": "ko"},
+                                 headers={"User-Agent": "SolarTech-siting-review/1.0 (gachon AI-climate class)"},
+                                 timeout=8)
+            response.raise_for_status()
+            province, city = _province_city(response.json().get("address") or {})
+            if province:
+                found = (siting_ordinances.province_key(province), city, "OpenStreetMap 역지오코딩")
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("reverse geocoding failed: %s", error)
+    if found is None:
+        nearest = _nearest_city(latitude, longitude)
+        if nearest is None or nearest[0] > 40:
+            found = (None, None, "시·군 미확인")
+        else:
+            found = (siting_ordinances.province_key(nearest[1]), nearest[2],
+                     f"가장 가까운 시·군청 위치로 추정({nearest[0]:.0f} km)")
+    with _lock:
+        _places[key] = found
+        while len(_places) > 512:
+            _places.popitem(last=False)
+    return found
+
+
+# ------------------------------------------------------------ 주택 이격 (항목 7)
+
+def _projected(geometry):
+    return transform(_to_5186, geometry)
+
+
+def houses_near(site, radius_m):
+    """Buildings within ``radius_m`` of the site boundary, split by mapped use."""
+    pad_lat = radius_m / 111000 + .0005
+    pad_lon = radius_m / (111000 * math.cos(math.radians(site.centroid.y))) + .0005
+    west, south, east, north = site.bounds
+    rows = roofprints.viewport(west - pad_lon, south - pad_lat, east + pad_lon, north + pad_lat)
+    local = _projected(site)
+    found = []
+    for row in rows:
+        distance = local.distance(_projected(shape(row["geometry"])))
+        if distance <= radius_m:
+            found.append({"id": row["id"], "use": row.get("use", "unknown"), "distance_m": round(distance, 1),
+                          "kind": row.get("kind")})
+    return found
+
+
+def setback_item(site, ordinance, site_type, project):
+    basis = [law(RE_LAW, "제27조의3"), law(RE_DECREE, "제27조의3"),
+             {"law": "재생에너지 발전설비 이격거리 산정방법 등에 관한 고시(제2026-235호)", "article": "제3조~제8조",
+              "url": "https://www.law.go.kr/행정규칙/재생에너지발전설비이격거리산정방법등에관한고시"}]
+    if site_type == "building" or project.get("ownership") in ("community", "self_use"):
+        return item(7, "이격거리", "PASS", "지붕형·주민참여형·자가소비용은 주택 이격거리를 적용하지 않습니다(법 제27조의3제3항).",
+                    basis, manual=["주민참여형 요건(제27조의2) 충족 여부"])
+    if ordinance is None:
+        return item(7, "이격거리", "CHECK", "시·군을 확인하지 못해 조례 이격 기준을 적용하지 못했습니다. "
+                    "법령 상한은 부지 경계 200m 안 주택 5호입니다.", basis, manual=["해당 시·군 조례 이격 기준"])
+    tiers = ordinance["tiers"]
+    where = ordinance["name"]
+    if tiers is None:
+        return item(7, "이격거리", "PASS", f"{where} 조례에 태양광 주택 이격 조항이 없어 적용하지 않습니다.", basis,
+                    conditions=["조례가 개정되면 최대 200m·5호 기준이 생길 수 있음"])
+    if tiers == "check":
+        return item(7, "이격거리", "CHECK", f"{where} 조례가 '재생에너지법에 따른다'고만 정해 수치가 없습니다. "
+                    "시·군 해석을 사전협의로 확인하세요(법령 상한 200m·5호).", basis,
+                    manual=["시·군 이격 적용 여부"])
+    radius = max(r for r, _ in tiers)
+    try:
+        nearby = houses_near(site, radius)
+    except (ConnectionError, PermissionError, ValueError) as error:
+        return item(7, "이격거리", "CHECK", f"주변 건축물 자료를 불러오지 못했습니다({error}). "
+                    f"조례 기준: {', '.join(f'{r}m 안 {n}호' for r, n in tiers)}.", basis,
+                    manual=["반경 안 주택 수(건축물대장)"])
+    hits, maybes = [], []
+    for r, n in tiers:
+        confirmed = sum(1 for b in nearby if b["use"] == "residential" and b["distance_m"] <= r)
+        possible = confirmed + sum(1 for b in nearby if b["use"] == "unknown" and b["distance_m"] <= r)
+        if confirmed >= n:
+            hits.append((r, n, confirmed))
+        elif possible >= n:
+            maybes.append((r, n, confirmed, possible))
+    rule = ", ".join(f"{r}m 안 {n}호" for r, n in tiers)
+    data = ["Overture Maps 건물 외곽선(OSM·East Asian Buildings 포함) — 건축물대장 주용도 아님"]
+    manual = ["주택 실거주(1년 내 전입) 여부 · 건축물대장 주용도·멸실 여부"]
+    note = f" ({ordinance['note']})" if ordinance.get("note") else ""
+    if hits:
+        r, n, count = hits[0]
+        return item(7, "이격거리", "BLOCK", f"부지 경계 {r}m 안 주택 {count}동 — {where} 기준 {n}호 이상{note}.",
+                    basis, conditions=["주민참여형 사업으로 추진하면 미적용", "주택 수가 기준 미만이 되도록 부지 이동·축소"],
+                    manual=manual, submit_to=f"{where} 개발행위허가 부서", data=data)
+    if maybes:
+        r, n, confirmed, possible = maybes[0]
+        return item(7, "이격거리", "CHECK", f"{r}m 안 주택으로 확인된 건물 {confirmed}동, 용도 미상 건물을 포함하면 "
+                    f"{possible}동으로 {where} 기준({n}호)에 걸릴 수 있습니다{note}.", basis,
+                    manual=["용도 미상 건물의 주용도(건축물대장)"] + manual, data=data)
+    return item(7, "이격거리", "PASS", f"{where} 기준({rule}) 안 주택이 기준 호수 미만입니다{note}.", basis,
+                manual=manual, data=data)
+
+
+# ------------------------------------------------------------ 경사도 (항목 8)
+
+def site_slope(site):
+    """Mean slope (degrees) over the site from Copernicus 90 m DEM samples (Open-Meteo elevation API)."""
+    local = _projected(site)
+    west, south, east, north = local.bounds
+    span = max(east - west, north - south, 60.)
+    step = max(30., span / 8)
+    xs = np.arange(west - step, east + step * 1.01, step)
+    ys = np.arange(south - step, north + step * 1.01, step)
+    if len(xs) * len(ys) > 100:
+        step = max(east - west, north - south) / 7
+        xs = np.arange(west - step, east + step * 1.01, step)[:10]
+        ys = np.arange(south - step, north + step * 1.01, step)[:10]
+    back = Transformer.from_crs("EPSG:5186", "EPSG:4326", always_xy=True)
+    grid = [(x, y) for y in ys for x in xs]
+    lon, lat = back.transform([p[0] for p in grid], [p[1] for p in grid])
+    response = httpx.get(ELEVATION_URL, params={"latitude": ",".join(f"{v:.6f}" for v in lat),
+                                                "longitude": ",".join(f"{v:.6f}" for v in lon)}, timeout=15)
+    response.raise_for_status()
+    z = np.array(response.json()["elevation"], dtype=float).reshape(len(ys), len(xs))
+    dz_dy, dz_dx = np.gradient(z, step, step)
+    slope = np.degrees(np.arctan(np.hypot(dz_dx, dz_dy)))
+    inside = [slope[i, j] for i, y in enumerate(ys) for j, x in enumerate(xs) if local.buffer(step / 2).covers(Point(x, y))]
+    values = inside or [float(slope[len(ys) // 2, len(xs) // 2])]
+    return float(np.mean(values)), float(np.max(values)), len(values)
+
+
+def slope_item(site, ordinance, site_type):
+    basis = [law("산지관리법시행령", "별표3의2"), law("국토의계획및이용에관한법률시행령", "별표1의2")]
+    if site_type in ("floating", "building"):
+        return item(8, "경사도·지형", "PASS", "수상·지붕형은 토지 경사도 기준을 적용하지 않습니다.", basis)
+    try:
+        mean, steepest, samples = site_slope(site)
+    except (httpx.HTTPError, ValueError, KeyError) as error:
+        return item(8, "경사도·지형", "CHECK", f"표고 자료를 불러오지 못했습니다({error}).", basis,
+                    manual=["측량 기반 평균경사도조사서"])
+    limit = ordinance and ordinance.get("slope_limit_deg")
+    data = [f"Copernicus DEM 90m(Open-Meteo 고도 API) · 표본 {samples}점 · 참고치"]
+    manual = ["측량 기반 평균경사도조사서(허가 판단 기준)", "지목(임야·산지 여부) — VWorld 연결 전"]
+    text = f"DEM 평균경사도 약 {mean:.1f}°(최대 {steepest:.1f}°)"
+    if limit and mean >= limit:
+        return item(8, "경사도·지형", "BLOCK", f"{text} — {ordinance['name']} 일반 개발행위허가 기준 {limit:g}° 이상입니다. "
+                    "위원회 심의로 예외가 가능한 시·군도 있습니다.", basis, manual=manual, data=data)
+    if mean > 15:
+        return item(8, "경사도·지형", "CHECK", f"{text} — 산지(임야)라면 태양광 산지일시사용 기준 15° 초과로 불가입니다.",
+                    basis, manual=manual, data=data)
+    if limit is None:
+        return item(8, "경사도·지형", "CHECK", f"{text}. 시·군 경사도 기준을 확인하지 못했습니다.", basis, manual=manual, data=data)
+    return item(8, "경사도·지형", "PASS" if mean <= 10 else "CHECK",
+                f"{text} — {ordinance['name']} 기준 {limit:g}° 미만입니다." +
+                ("" if mean <= 10 else " 산지라면 재해위험성 검토의견서가 필요합니다."), basis, manual=manual, data=data)
+
+
+# ------------------------------------------------------------ 종합
+
+def _gyeonggi(target):
+    try:
+        result = regulations.check(target)
+    except Exception as error:  # upstream or validation: unknown, never clear
+        return {"status": "error", "warning": str(error), "items": []}
+    if not result.get("configured", True) and result.get("status") != "outside":
+        result["status"] = "unconfigured"
+    return result
+
+
+def review(target, site_type="floating", capacity_kw=None, project=None):
+    project = project or {}
+    geometry = target.get("geometry")
+    site = shape(geometry) if geometry else Point(target["longitude"], target["latitude"]).buffer(.0003)
+    if site.is_empty or not site.is_valid:
+        raise ValueError("판정할 부지 경계가 올바르지 않습니다.")
+    area = abs(_projected(site).area)
+    floating = site_type == "floating"
+    province, city, place_basis = locate(target["latitude"], target["longitude"])
+    ordinance = siting_ordinances.lookup(province, city) if province else None
+    gg = _gyeonggi({"latitude": target["latitude"], "longitude": target["longitude"], "geometry": geometry})
+    overlaps = [row["label"] for row in gg.get("items", []) if row.get("status") == "overlap"]
+    water_source = "drinking_water_protection_area" in {row["id"] for row in gg.get("items", []) if row.get("status") == "overlap"}
+    gg_known = bool(gg.get("configured") and gg.get("items") and all(row.get("status") != "unknown" for row in gg["items"]))
+    items = []
+
+    # 1 지목
+    items.append(item(1, "지목·소유·사용권", "INFO" if floating else "CHECK",
+                      "수면 유형(하천구역·댐·농업용 저수지·공유수면)에 따라 사용권 확보 경로가 다릅니다(항목 6)." if floating else
+                      "지목(전·답·임야 등)에 따라 농지전용·산지일시사용 등 허가 경로가 갈립니다. "
+                      "연속지적도(VWorld) 연결 전이라 자동 판정하지 않았습니다.",
+                      [law("공간정보의구축및관리등에관한법률", "제67조")],
+                      manual=[] if floating else ["필지 지목·소유자(토지이음·등기)"]))
+    # 2 보호지역 (경기 레이어)
+    other = [label for label in overlaps if label != "상수원보호구역"]
+    if other:
+        items.append(item(2, "보호지역", "CONSULT", f"{', '.join(other)}과(와) 겹칩니다. 구역별 허가·협의가 필요하고 일부는 불가입니다.",
+                          [law("국토의계획및이용에관한법률시행령", "별표1의2")], data=[regulations.SOURCE]))
+    elif gg_known:
+        items.append(item(2, "보호지역", "PASS", "경기기후플랫폼 규제 레이어와 겹치지 않습니다.", data=[regulations.SOURCE],
+                          manual=["토지이용계획확인서(전국 공통 확인)"]))
+    else:
+        reason = {"outside": "경기도 밖이라 규제 레이어 자료가 없습니다.",
+                  "unconfigured": "경기 규제 레이어 인증키 연결 전입니다."}.get(gg.get("status"), "규제 레이어를 확인하지 못했습니다.")
+        items.append(item(2, "보호지역", "CHECK", reason + " 토지이용계획확인서로 보호구역 여부를 확인하세요.",
+                          manual=["토지이용계획확인서(토지이음)"]))
+    # 3·4 군사·개발행위허가 제한 (VWorld)
+    items.append(item(3, "군사시설보호구역·비행안전구역", "CHECK", "VWorld 토지이용계획 연결 전이라 자동 판정하지 않았습니다. "
+                      "구역 안이면 군 협의, 일부 구역은 불가입니다.", [law("군사기지및군사시설보호법", "제13조")],
+                      manual=["토지이용계획확인서 군사시설보호구역 표시"]))
+    items.append(item(4, "개발행위허가 제한구역", "CHECK", "VWorld 연결 전이라 자동 판정하지 않았습니다. 지정 기간 중이면 불가입니다.",
+                      [law("국토의계획및이용에관한법률", "제63조")], manual=["토지이음 개발행위허가 제한 고시"]))
+    # 5 상수원보호구역
+    if water_source:
+        if floating:
+            items.append(item(5, "상수원보호구역", "COND", "상수원보호구역 안 수상태양광은 지자체·K-water·한수원·농어촌공사(또는 공동출자 SPC)가 "
+                              "직접 설치·운영하고 주민이 참여할 때만 가능합니다(2026. 7. 21. 개정).",
+                              [law("상수원관리규칙", "제12조")],
+                              conditions=["공공기관 직접 설치·운영", "지방환경관서와 환경관리계획 협의", "주민 참여(법 제27조의2)"],
+                              submit_to="지방환경청·관할 시·군", data=[regulations.SOURCE]))
+        else:
+            items.append(item(5, "상수원보호구역", "BLOCK", "상수원보호구역 안 민간 일반 지상 태양광은 허가 대상이 아닙니다.",
+                              [law("수도법", "제7조"), law("상수원관리규칙", "제12조")],
+                              conditions=["건축물·공작물 옥상, 도시·군계획시설 부지(형질변경 없음), 주택 대지면 조건부",
+                                          "농협·산림조합·영농조합·주민 협동조합 등이 설치·운영하면 조건부"],
+                              data=[regulations.SOURCE]))
+    elif gg_known:
+        items.append(item(5, "상수원보호구역", "PASS", "경기 상수원보호구역 레이어와 겹치지 않습니다.", data=[regulations.SOURCE]))
+    else:
+        items.append(item(5, "상수원보호구역", "CHECK", "상수원보호구역 레이어(VWorld LT_C_UM710) 연결 전입니다.",
+                          [law("수도법", "제7조")], manual=["토지이용계획확인서 상수원보호구역 표시"]))
+    # 6 하천·수면
+    if floating:
+        rule = ordinance and ordinance.get("floating_rule")
+        if rule and rule["result"] in ("BLOCK", "COND"):
+            items.append(item(6, "하천구역·수면", rule["result"], f"{ordinance['name']} 조례: {rule['text']}.",
+                              [law("하천법", "제33조"), law("농어촌정비법", "제23조")], submit_to=f"{ordinance['name']}·수면관리자"))
+        else:
+            extra = f" {ordinance['name']} 조례: {rule['text']}." if rule else ""
+            items.append(item(6, "하천구역·수면", "CONSULT", "수면 관리주체(하천관리청·K-water·농어촌공사·공유수면관리청)의 점용·사용 허가와 "
+                              "수면 사용권이 필요합니다. 협착부·수충부·합류부, 취수탑·보 인근은 피해야 합니다." + extra,
+                              [law("하천법", "제33조"), law("공유수면관리및매립에관한법률", "제8조"), law("농어촌정비법", "제23조")],
+                              conditions=["농어촌공사 저수지는 수면의 10%(담수호 20%) 이내 원칙"],
+                              manual=["수면 유형·관리주체 확인"] + (["조례 수면 조항 확인"] if rule else []),
+                              submit_to="수면 관리주체"))
+    else:
+        items.append(item(6, "하천구역·수면", "PASS", "지상 부지라 하천 점용 판정 대상이 아닙니다.",
+                          manual=["부지에 하천구역·구거가 포함되는지"]))
+    # 7 이격거리
+    items.append(setback_item(site, ordinance, site_type, project))
+    # 8 경사도
+    items.append(slope_item(site, ordinance, site_type))
+    # 9 발전사업 허가
+    if capacity_kw:
+        who = ("기후에너지환경부장관(전기위원회 심의)" if capacity_kw > 3000 else "시·도지사(일부 시·군·구 재위임)")
+        if province == "전라남도" and capacity_kw <= 20000:
+            who = "전남광주통합특별시장(재생에너지 발전사업 심의위원회)"
+        items.append(item(9, "발전사업허가·주민 의견수렴", "INFO", f"설비용량 {capacity_kw:,.0f} kW → 허가권자: {who}. "
+                          "허가 전 일간신문·시·군 홈페이지에 사업 내용을 공고해 주민 의견을 받아야 합니다.",
+                          [law("전기사업법", "제7조"), law("전기사업법시행령", "제4조의2")], submit_to=who))
+    else:
+        items.append(item(9, "발전사업허가·주민 의견수렴", "INFO", "설비용량을 입력하면 허가권자를 안내합니다.", [law("전기사업법", "제7조")]))
+    # 10 개발행위허가·농지·산지
+    items.append(item(10, "개발행위허가·산지·농지", "INFO" if floating else "CHECK",
+                      "수상은 점용·사용허가 경로를 따릅니다." if floating else
+                      "지목·용도지역별로 개발행위허가, 농지 타용도 일시사용, 산지일시사용(준보전산지) 중 경로가 정해집니다. "
+                      "VWorld 연결 전이라 자동 판정하지 않았습니다.",
+                      [law("국토의계획및이용에관한법률", "제56조"), law("산지관리법", "제15조의2"), law("농지법", "제36조")],
+                      manual=[] if floating else ["지목·용도지역(토지이용계획확인서)"]))
+    # 11 환경영향평가
+    basis = [law("환경영향평가법시행령", "별표3"), law("환경영향평가법시행령", "별표4")]
+    if capacity_kw and capacity_kw >= 100000:
+        items.append(item(11, "환경영향평가", "CONSULT", "태양광 10만 kW 이상은 환경영향평가 대상입니다.", basis, submit_to="유역·지방환경청"))
+    elif floating and area >= 10000:
+        depth = target.get("water_depth_m")
+        manual = ["설계최저수위 기준 여유수심 3m 이상", "취수탑 상류·인접 여부"]
+        items.append(item(11, "환경영향평가", "CONSULT",
+                          f"수상 사업면적 {area:,.0f} m² — 하천구역이면 1만 m² 이상 소규모 환경영향평가 대상이며, "
+                          "환경부 수상태양광 협의 지침(여유수심 3m, 취수탑 이격)이 적용됩니다." +
+                          (f" 입력 수심 {depth:g} m는 여유수심 3m 기준에 {'미달' if depth < 3 else '충족'}합니다." if depth is not None else ""),
+                          basis, manual=manual, submit_to="유역·지방환경청"))
+    elif not floating and area >= 5000:
+        items.append(item(11, "환경영향평가", "CHECK", f"사업면적 {area:,.0f} m² — 용도지역에 따라 소규모 환경영향평가 대상일 수 있습니다"
+                          "(보전관리·자연환경보전 5,000 m², 생산관리·농림 7,500 m², 계획관리 1만 m²).",
+                          basis, manual=["용도지역", "주변 50m 안 기존 승인 사업(연접 합산)"]))
+    else:
+        items.append(item(11, "환경영향평가", "PASS", f"사업면적 {area:,.0f} m²로 일반적인 소규모 환경영향평가 기준 면적 미만입니다.",
+                          basis, manual=["보호지역 안이면 기준 면적이 더 작음"]))
+    # 12 계통
+    items.append(item(12, "계통연계", "INFO", "한전 분산형 전원 연계 가능 용량(한전ON)으로 변전소·배전선로 여유를 확인하세요. "
+                      "접속 여유가 없으면 발전사업허가가 불허될 수 있습니다.", [law("전기사업법", "제7조")],
+                      manual=["한전 접속가능용량"]))
+
+    decisive = [row for row in items if row["result"] != "INFO"]
+    overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"
+    return {"as_of": AS_OF, "reviewed_on": date.today().isoformat(), "site_type": site_type,
+            "area_m2": round(area, 1), "capacity_kw": capacity_kw,
+            "place": {"province": province, "city": city, "basis": place_basis,
+                      "ordinance": ordinance and {k: ordinance[k] for k in ("name", "tiers", "slope_limit_deg", "note", "floating_rule")}},
+            "overall": overall, "overall_label": LABELS[overall], "items": items,
+            "disclaimer": DISCLAIMER, "source": SOURCE,
+            "connections": {"gyeonggi_layers": gg.get("status"), "vworld": bool(os.getenv("VWORLD_API_KEY", "").strip()),
+                            "law_api": bool(os.getenv("LAW_API_OC", "").strip())}}

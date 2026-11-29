@@ -1,0 +1,86 @@
+"""국가법령정보 공동활용 OPEN API (open.law.go.kr) — 조문 원문 조회.
+
+The OC key (env LAW_API_OC) only works from the server IPs/domain registered
+with the key, so calls stay on the server. Any failure returns the public
+law.go.kr link alone; the siting review never depends on this lookup.
+"""
+
+import os
+import re
+import threading
+from collections import OrderedDict
+
+import httpx
+
+SEARCH_URL = "https://www.law.go.kr/DRF/lawSearch.do"
+SERVICE_URL = "https://www.law.go.kr/DRF/lawService.do"
+PUBLIC_URL = "https://www.law.go.kr/법령/{law}/{article}"
+_cache = OrderedDict()
+_lock = threading.Lock()
+
+
+def jo_code(article):
+    """'제27조의3' → '002703' (조 4자리 + 가지 2자리), else None."""
+    match = re.fullmatch(r"제(\d+)조(?:의(\d+))?", article.replace(" ", ""))
+    return f"{int(match[1]):04d}{int(match[2] or 0):02d}" if match else None
+
+
+def _texts(node):
+    """Every article/paragraph/item text inside a lawService JSON node, in order."""
+    if isinstance(node, dict):
+        for key in ("조문내용", "항내용", "호내용", "목내용"):
+            value = node.get(key)
+            if isinstance(value, str) and value.strip():
+                yield value.strip()
+            elif isinstance(value, list):
+                for part in value:
+                    if isinstance(part, str) and part.strip():
+                        yield part.strip()
+                    elif isinstance(part, list):
+                        yield from (p.strip() for p in part if isinstance(p, str) and p.strip())
+        for key, value in node.items():
+            if key not in ("조문내용", "항내용", "호내용", "목내용") and isinstance(value, (dict, list)):
+                yield from _texts(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _texts(value)
+
+
+def article(law_name, article_no):
+    """{"law", "article", "url", "text"?, "error"?} for one article of a current law."""
+    url = PUBLIC_URL.format(law=law_name, article=article_no)
+    result = {"law": law_name, "article": article_no, "url": url}
+    key = (law_name, article_no)
+    with _lock:
+        if key in _cache:
+            return dict(_cache[key])
+    oc = os.getenv("LAW_API_OC", "").strip()
+    jo = jo_code(article_no)
+    if not oc:
+        return {**result, "error": "법령 API 인증키(LAW_API_OC) 미설정"}
+    if not jo:
+        return {**result, "error": "별표·부칙은 원문 링크로 확인하세요."}
+    try:
+        with httpx.Client(timeout=10) as client:
+            found = client.get(SEARCH_URL, params={"OC": oc, "target": "law", "type": "JSON", "query": law_name})
+            found.raise_for_status()
+            laws = (found.json().get("LawSearch") or {}).get("law") or []
+            laws = laws if isinstance(laws, list) else [laws]
+            plain = re.sub(r"[\sㆍ·]", "", law_name)
+            match = next((row for row in laws if re.sub(r"[\sㆍ·]", "", row.get("법령명한글", "")) == plain), None)
+            if match is None:
+                raise ValueError("법령을 찾지 못했습니다.")
+            body = client.get(SERVICE_URL, params={"OC": oc, "target": "law", "type": "JSON",
+                                                   "MST": match.get("법령일련번호"), "JO": jo})
+            body.raise_for_status()
+            text = "\n".join(dict.fromkeys(_texts(body.json())))
+            if not text:
+                raise ValueError("조문 내용이 비어 있습니다.")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return {**result, "error": f"원문 조회 실패 · {error}"}
+    result.update(text=text[:4000], source="국가법령정보 공동활용 OPEN API")
+    with _lock:
+        _cache[key] = result
+        while len(_cache) > 256:
+            _cache.popitem(last=False)
+    return dict(result)

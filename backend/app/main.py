@@ -18,14 +18,16 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from . import calibration, energy_cache, generation, kma, kwater, mapfeatures, regulations, roofprints, solar_regions, solartech, stations, weather
+from . import (calibration, energy_cache, generation, kma, kwater, lawapi, mapfeatures, regulations, roofprints,
+               siting_review, solar_regions, solartech, stations, waterbodies, weather)
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
 from .legacy_data import readable
 from .seed import seed_candidates
 from .sitefinder import building_at, find_sites
 from .waterbodies import find_water_bodies
-from .schemas import CandidateCreate, DesignCreate, Equipment, ProjectCreate, ProjectPatch, SolarEstimateRequest, defaults
+from .schemas import (CandidateCreate, DesignCreate, Equipment, ProjectCreate, ProjectPatch, SitingReviewRequest,
+                      SolarEstimateRequest, defaults)
 from .store import create_repository
 from .validation import MAX_BYTES, parse_timestamp, read_csv, validate_measurements
 
@@ -219,6 +221,7 @@ def create_app(repository=None, seed=None):
         shared = os.getenv("WEATHER_SHARED_CACHE", "auto").lower()
         if shared == "repository" or (shared == "auto" and type(repo).__name__.startswith("Firestore")):
             weather.configure_store(repo)
+            waterbodies.configure_store(repo)
         # One run peaks near 300 MB on a 30-year record; two at once can exceed a
         # 512 MB instance. Default to one worker; raise it on larger instances.
         workers = max(1, int(os.getenv("ANALYSIS_WORKERS", "1")))
@@ -246,6 +249,7 @@ def create_app(repository=None, seed=None):
         app.state.executor.shutdown(wait=True)
         energy_cache.configure(None)
         weather.configure_store(None)
+        waterbodies.configure_store(None)
         if repository is None:
             repo.close()
 
@@ -548,6 +552,20 @@ def create_app(repository=None, seed=None):
             return regulations.check(payload.model_dump())
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+
+    @app.post("/api/siting/review")
+    def siting_check(payload: SitingReviewRequest):
+        """입지 1차 판정(항목 1~12). 결과는 '1차 검토 결과'이며 허가 판단이 아니다."""
+        data = payload.model_dump()
+        try:
+            return siting_review.review(data, data["site_type"], data.get("capacity_kw"),
+                                        {"ownership": data.get("ownership")})
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.get("/api/law/article")
+    def law_article(law: str = Query(min_length=2, max_length=80), article: str = Query(min_length=2, max_length=20)):
+        return lawapi.article(law, article)
 
     @app.get("/api/water-bodies")
     def water_bodies(west: float, south: float, east: float, north: float):
