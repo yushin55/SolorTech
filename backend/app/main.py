@@ -214,6 +214,11 @@ def create_app(repository=None, seed=None):
         repo = repository or create_repository()
         app.state.repo = repo
         energy_cache.configure(repo)
+        # Keep downloaded weather in the repository when it outlives the instance
+        # (Firestore); a local SQLite file is wiped with the instance anyway.
+        shared = os.getenv("WEATHER_SHARED_CACHE", "auto").lower()
+        if shared == "repository" or (shared == "auto" and type(repo).__name__.startswith("Firestore")):
+            weather.configure_store(repo)
         # One run peaks near 300 MB on a 30-year record; two at once can exceed a
         # 512 MB instance. Default to one worker; raise it on larger instances.
         workers = max(1, int(os.getenv("ANALYSIS_WORKERS", "1")))
@@ -240,6 +245,7 @@ def create_app(repository=None, seed=None):
         yield
         app.state.executor.shutdown(wait=True)
         energy_cache.configure(None)
+        weather.configure_store(None)
         if repository is None:
             repo.close()
 

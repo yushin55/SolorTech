@@ -10,6 +10,8 @@ an interval end; it is shifted back one hour to the engine's interval-start
 convention. Wind is requested in m/s at 10 m.
 """
 
+import base64
+import logging
 import os
 import threading
 import time
@@ -29,6 +31,7 @@ SOURCE = "Open-Meteo Historical Weather API · ECMWF ERA5 재분석 시간자료
 VARIABLES = {"shortwave_radiation": "ghi", "direct_normal_irradiance": "dni",
              "diffuse_radiation": "dhi", "temperature_2m": "temp_air", "wind_speed_10m": "wind_speed"}
 GRID = .1
+logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 # Parsed multi-year frames (≈10 MB for 30 years): parsing 30 CSV files takes
 # about a second, so keep the last two sites in memory.
@@ -109,21 +112,56 @@ def _download(latitude, longitude, start, end):
     return frame
 
 
+# Shared cache for downloaded years, so a site is fetched from Open-Meteo once
+# and survives restarts and redeploys: Cloudflare R2 when configured, otherwise
+# the app's repository when it is persistent (Firestore — free on the Spark plan,
+# no card needed). One year is ~150 KB compressed: one document, two reads.
+STORE_KIND = "weather_cache"
+_store = None
+
+
+def configure_store(repository):
+    """Use ``repository`` (get/put of JSON documents) as the shared weather cache."""
+    global _store
+    _store = repository
+
+
 def _remote_key(path):
     return f"weather/{path.name}"
 
 
 def _from_remote(path):
-    """Fill a local cache file from the shared R2 cache, if configured."""
-    if not objectstore.enabled():
-        return False
+    """Fill a local cache file from the shared cache (R2, else the repository)."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    return objectstore.download(_remote_key(path), str(path))
+    if objectstore.enabled():
+        return objectstore.download(_remote_key(path), str(path))
+    store = _store
+    if store is None:
+        return False
+    try:
+        record = store.get(STORE_KIND, path.name)
+        if not record or "data" not in record:
+            return False
+        temporary = path.with_name(path.name + ".part")
+        temporary.write_bytes(base64.b64decode(record["data"]))
+        os.replace(temporary, path)
+        return True
+    except Exception as error:  # quota, network, corrupt record: a cache miss
+        logger.warning("weather cache read failed for %s: %s", path.name, error)
+        return False
 
 
 def _to_remote(path):
     if objectstore.enabled():
         objectstore.upload(path, _remote_key(path))
+        return
+    store = _store
+    if store is None:
+        return
+    try:
+        store.put(STORE_KIND, {"id": path.name, "data": base64.b64encode(path.read_bytes()).decode("ascii")})
+    except Exception as error:  # e.g. the free daily write quota: keep going
+        logger.warning("weather cache write failed for %s: %s", path.name, error)
 
 
 def _missing(latitude, longitude, years, today):

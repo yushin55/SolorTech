@@ -8,8 +8,15 @@ services:
     dockerContext: .
     healthCheckPath: /api/health
     envVars:
+      # Firestore(Firebase Spark 무료, 카드 불필요)에 프로젝트·분석 결과·발전량 캐시·기상자료를 저장해
+      # 재배포해도 남게 한다. 서비스 계정 키는 Secret Files에 "firebase-key.json"으로 넣는다.
+      # 설정 방법: docs/render-firestore.md
       - key: STORAGE_BACKEND
-        value: local
+        value: firestore
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-key.json
       - key: SEED_DEMO
         value: "true"
       - key: GEOCODING_PROVIDER

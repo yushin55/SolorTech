@@ -156,3 +156,43 @@ def test_weather_shared_through_object_store(tmp_path, monkeypatch):
     assert len(calls) == 1  # nothing downloaded again
     assert first.equals(second)
     weather._frames.clear()
+
+
+def test_weather_shared_through_repository(tmp_path, monkeypatch):
+    """Without R2, a persistent repository (Firestore on Spark) shares downloaded years."""
+    documents = {}
+
+    class Store:
+        def get(self, kind, identifier):
+            return documents.get((kind, identifier))
+
+        def put(self, kind, value):
+            documents[(kind, value["id"])] = json.loads(json.dumps(value))
+
+    monkeypatch.setattr(objectstore, "enabled", lambda: False)
+    calls = []
+
+    def fake_download(latitude, longitude, start, end):
+        calls.append((start, end))
+        ends = pd.date_range(f"{start} 00:00", f"{end} 23:00", freq="h", tz=weather.TIMEZONE)
+        values = (ends.asi8 // 3_600_000_000_000 % 100_000).astype(float)
+        frame = pd.DataFrame({name: values for name in weather.VARIABLES.values()}, index=ends - pd.Timedelta(hours=1))
+        frame.index.name = "interval_start"
+        return frame
+
+    monkeypatch.setattr(weather, "_download", fake_download)
+    monkeypatch.setattr(weather, "MINUTE_BUDGET", 1e9)
+    weather._ledger.clear()
+    weather.configure_store(Store())
+    try:
+        monkeypatch.setattr(weather, "CACHE_DIR", tmp_path / "before-redeploy")
+        weather._frames.clear()
+        first = weather.hourly(*ASAN, [2001, 2002, 2003])
+        assert len(calls) == 1 and len(documents) == 3
+        monkeypatch.setattr(weather, "CACHE_DIR", tmp_path / "after-redeploy")  # empty disk
+        weather._frames.clear()
+        second = weather.hourly(*ASAN, [2001, 2002, 2003])
+        assert len(calls) == 1 and first.equals(second)
+    finally:
+        weather.configure_store(None)
+        weather._frames.clear()
