@@ -10,7 +10,7 @@ import math
 
 import pvlib
 
-from .. import calibration, energy_cache, kma, stations, weather
+from .. import calibration, energy_cache, kma, stations, team_model, weather
 from . import catalog, guideline, siting
 from .common import ENGINE_VERSION, integer, number
 from .energy import long_term_energy, orientation_poa
@@ -219,18 +219,35 @@ def run_analysis(snapshot):
     shading = number(equipment, "shading_loss_pct", default=0, minimum=0, maximum=99.9)
     if shading:
         _scale_energy(physics, calibrated, 1 - shading / 100)
-    use_calibrated = calibrated is not None and equipment.get("energy_basis", "calibrated") == "calibrated"
-    if equipment.get("energy_basis", "calibrated") == "calibrated" and calibrated is None:
-        warnings.append("운영실적 보정 모델이 없어 물리 모델 발전량을 사용했습니다 (scripts/build_calibration.py 실행 필요).")
+    # The team's daily correction formula on the same weather (팀 실측 보정식).
+    team = team_model.scaled(bundle.get("team"), dc_kw, 1 - shading / 100)
+    basis = equipment.get("energy_basis", "team")
+    if basis == "team" and team is None:
+        warnings.append("팀 실측 보정식에 필요한 강수 자료가 없어 운영실적 보정값(없으면 물리 모델)을 사용했습니다.")
+        basis = "calibrated"
+    if basis == "calibrated" and calibrated is None:
+        if equipment.get("energy_basis", "team") == "calibrated":
+            warnings.append("운영실적 보정 모델이 없어 물리 모델 발전량을 사용했습니다 (scripts/build_calibration.py 실행 필요).")
+        basis = "physics"
+    use_team = basis == "team"
+    use_calibrated = basis == "calibrated"
+    banded = team if use_team else calibrated if use_calibrated else None
     monthly = []
     for index, row in enumerate(physics["monthly"]):
         item = {"month": row["month"], "physics_kwh": row["energy_kwh"], "poa_kwh_m2": row["poa_kwh_m2"],
                 "ghi_kwh_m2": row["ghi_kwh_m2"], "temp_air": row["temp_air"]}
         if calibrated:
             match = calibrated["monthly"][index]
-            item.update(calibrated_kwh=match["energy_kwh"], p10_kwh=match["p10_kwh"], p90_kwh=match["p90_kwh"],
-                        ratio=match["ratio"])
-        item["energy_kwh"] = item["calibrated_kwh"] if use_calibrated else item["physics_kwh"]
+            item.update(calibrated_kwh=match["energy_kwh"], ratio=match["ratio"])
+            if use_calibrated:
+                item.update(p10_kwh=match["p10_kwh"], p90_kwh=match["p90_kwh"])
+        if team:
+            match = team["monthly"][index]
+            item.update(team_kwh=match["energy_kwh"], precip_mm=match["precip_mm"])
+            if use_team:
+                item.update(p10_kwh=match["p10_kwh"], p90_kwh=match["p90_kwh"])
+        item["energy_kwh"] = (item["team_kwh"] if use_team else item["calibrated_kwh"] if use_calibrated
+                              else item["physics_kwh"])
         monthly.append(item)
     annual = sum(row["energy_kwh"] for row in monthly)
     hours = 8760
@@ -245,8 +262,8 @@ def run_analysis(snapshot):
     economics = calculate_finance(annual, capex, operating, finance, purpose)
     stress = []
     cases = [(f"발전량 −{pct:g}%", 1 - pct / 100) for pct in finance.get("stress_pcts", [5, 10])]
-    if use_calibrated:
-        cases.insert(0, ("검증 하한 P10", calibrated["annual_p10_kwh"] / calibrated["annual_kwh"]))
+    if banded:
+        cases.insert(0, ("검증 하한 P10", banded["annual_p10_kwh"] / banded["annual_kwh"]))
     for label, factor in cases:
         case = calculate_finance(annual * factor, capex, operating, finance, purpose)
         stress.append({"label": label, "factor": factor, "annual_kwh": annual * factor, "bc": case["bc"],
@@ -265,13 +282,14 @@ def run_analysis(snapshot):
         "annual_kwh": annual, "specific_yield": annual / dc_kw,
         "capacity_factor_pct": annual / (dc_kw * hours) * 100,
         "daily_hours": annual / dc_kw / 365,
-        "energy_basis": "calibrated" if use_calibrated else "physics",
+        "energy_basis": basis,
         "monthly": monthly,
         "physics": {"annual_kwh": physics["annual_kwh"], "annual_by_year": physics["annual_by_year"],
                     "years": physics["years"]},
         "calibration": None if calibrated is None else {
             key: calibrated[key] for key in ("model", "model_label", "annual_kwh", "annual_p10_kwh", "annual_p90_kwh",
                                              "annual_by_year", "band_basis", "band_plants", "excluded_plant", "validation")},
+        "team_model": None if team is None else {key: value for key, value in team.items() if key != "monthly"},
         "steps": {
             "site": {**factors, "climate": kma.climate_check(latitude, longitude, monthly, physics["years"]),
                      "weather_station": nearby[0], "nearby_stations": nearby,
@@ -337,6 +355,12 @@ def run_analysis(snapshot):
         assumptions.append(f"주변 장애물 음영 손실 {shading:g}%를 월별 발전량에 일괄 반영했습니다(사용자 입력 가정).")
     if use_calibrated:
         assumptions.append(f"발전량은 {calibrated['model_label']} 결과이며, 범위는 {calibrated['band_basis']}입니다.")
+    if use_team:
+        assumptions.append(f"발전량은 {team['model_label']}: {team['formula']} "
+                           f"(a={team['coefficients']['a']}, γ={team['coefficients']['gamma']}, "
+                           f"η={team['coefficients']['eta']}, β={team['coefficients']['beta']}). "
+                           f"범위는 {team['band_basis']}입니다.")
+        assumptions += team["limits"]
     if irradiance:
         where = (f"후보지에서 가장 가까운 일사계 관측소인 {irradiance_info['name']}({irradiance_info['stn']}, "
                  f"{irradiance_info['distance_km']:.1f} km)" if irradiance_info.get("mode") == "nearest"
@@ -429,7 +453,11 @@ def energy_bundle(equipment, latitude, longitude, years, irradiance, floating):
                                           equipment.get("albedo", .2))
         except Exception:
             orientation = None
-        return {"physics": physics, "reference": reference, "orientation": orientation}
+        try:  # needs hourly precipitation; older caches fall back to the other bases
+            team = team_model.per_kw(frame)
+        except Exception:
+            team = None
+        return {"physics": physics, "reference": reference, "orientation": orientation, "team": team}
 
     return energy_cache.get_or_compute(key, compute)
 

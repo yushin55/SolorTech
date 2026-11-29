@@ -61,6 +61,7 @@ import type { GuideKey } from "./Guide";
 import type { AssetImportResult, AssetInputs } from "./SolarTech";
 import { ModelValidation, PlantRecords, WeatherValidation } from "./Records";
 import { GLOSSARY } from "./Steps";
+import { basisLabel, energyBand } from "./energyBasis";
 import ReportBody from "./Report";
 
 type Page = "review" | "data" | "assets" | "weather" | "model" | "compare" | "validation" | "report";
@@ -1687,8 +1688,8 @@ function Comparison({
           "발전량 근거",
           "",
           (r: Run) =>
-            r.result!.energy_basis === "calibrated"
-              ? `운영실적 보정 (P10 ${num((r.result!.calibration?.annual_p10_kwh ?? 0) / 1000, 0)} MWh)`
+            energyBand(r.result!)
+              ? `${basisLabel(r.result!)} (P10 ${num(energyBand(r.result!)!.p10 / 1000, 0)} MWh)`
               : "물리 모델 단독",
         ],
         [

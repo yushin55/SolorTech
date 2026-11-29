@@ -16,6 +16,7 @@ import {
   WeatherStationCard,
 } from "./Business";
 import { ReviewSteps, Verdict } from "./Steps";
+import { energyBand } from "./energyBasis";
 import { gradeInfo, gradeOf } from "./mapData";
 import type { ClimateMode, MapSelection } from "./MapView";
 
@@ -582,8 +583,8 @@ function FinalStep(p: WizardProps & { run: Run }) {
       "연간 발전량",
       num(r.annual_kwh / 1000, 1),
       "MWh",
-      r.calibration && r.energy_basis === "calibrated"
-        ? `범위 ${num(r.calibration.annual_p10_kwh / 1000, 0)}–${num(r.calibration.annual_p90_kwh / 1000, 0)}`
+      energyBand(r)
+        ? `범위 ${num(energyBand(r)!.p10 / 1000, 0)}–${num(energyBand(r)!.p90 / 1000, 0)}`
         : "물리 모델 단독",
     ],
     ["편익·비용비 (B/C)", num(e.bc, 2), "", `총 공사비 ${num(e.capex / 100000000, 1)}억 원`],

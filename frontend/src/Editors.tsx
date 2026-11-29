@@ -94,6 +94,7 @@ const electricalFields: FieldDef[] = [
     key: "energy_basis",
     label: "사업성에 쓸 발전량",
     options: [
+      ["team", "팀 실측 보정식 (일사량·기온·강수 보정)"],
       ["calibrated", "운영실적 보정값 (장소 분리 검증 모델)"],
       ["physics", "물리 모델 단독 (pvlib)"],
     ],

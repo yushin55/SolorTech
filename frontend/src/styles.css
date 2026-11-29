@@ -3808,3 +3808,24 @@ strong.negative {
   .solar-month-chart { max-width: 440px; margin: 20px auto; }
 }
 
+
+/* ③ 팀 실측 보정식 설명 */
+.team-model {
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #f9fafb;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.team-model p {
+  margin: 0 0 6px;
+}
+.team-model ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.team-model small {
+  color: #6b7280;
+}

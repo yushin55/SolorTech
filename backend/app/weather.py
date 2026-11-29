@@ -29,7 +29,11 @@ CACHE_DIR = Path(os.getenv("WEATHER_CACHE_DIR", Path(__file__).resolve().parents
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 SOURCE = "Open-Meteo Historical Weather API · ECMWF ERA5 재분석 시간자료 (CC BY 4.0)"
 VARIABLES = {"shortwave_radiation": "ghi", "direct_normal_irradiance": "dni",
-             "diffuse_radiation": "dhi", "temperature_2m": "temp_air", "wind_speed_10m": "wind_speed"}
+             "diffuse_radiation": "dhi", "temperature_2m": "temp_air", "wind_speed_10m": "wind_speed",
+             "precipitation": "precip"}
+# Cache files carry the variable set in their name: v2 added hourly precipitation
+# (mm, used by the team's daily correction formula). Older v1 files are ignored.
+CACHE_VERSION = "era5v2"
 GRID = .1
 logger = logging.getLogger(__name__)
 _lock = threading.Lock()
@@ -45,7 +49,7 @@ def grid_point(latitude, longitude):
 
 
 def _path(latitude, longitude, year):
-    return CACHE_DIR / f"era5_{latitude:.2f}_{longitude:.2f}_{year}.csv.gz"
+    return CACHE_DIR / f"{CACHE_VERSION}_{latitude:.2f}_{longitude:.2f}_{year}.csv.gz"
 
 
 class RateLimited(ConnectionError):
@@ -240,7 +244,7 @@ def prepare(latitude, longitude, years, budget_seconds=None, wait=False):
 
 
 def hourly(latitude, longitude, years):
-    """Hourly interval-start frame (W/m², °C, m/s) for the given calendar years.
+    """Hourly interval-start frame (W/m², °C, m/s, mm) for the given calendar years.
 
     A year is cached only when complete; the current partial year is fetched
     up to five days ago (ERA5 latency) and cached under a dated name.

@@ -195,12 +195,39 @@ export type MonthRow = {
   energy_kwh: number;
   physics_kwh: number;
   calibrated_kwh?: number;
+  team_kwh?: number;
+  precip_mm?: number;
   p10_kwh?: number;
   p90_kwh?: number;
   ratio?: number;
   poa_kwh_m2: number;
   ghi_kwh_m2: number;
   temp_air: number;
+};
+export type TeamModel = {
+  model: string;
+  model_label: string;
+  formula: string;
+  terms: Record<string, string>;
+  coefficients: { a: number; gamma: number; eta: number; beta: number };
+  fitted_on: string;
+  source: string;
+  limits: string[];
+  annual_kwh: number;
+  annual_p10_kwh: number;
+  annual_p90_kwh: number;
+  annual_by_year: { year: number; energy_kwh: number }[];
+  band_basis: string;
+  validation: {
+    method: string;
+    plants: number;
+    plant_days: number;
+    daily_wape_pct: number;
+    baseline_daily_wape_pct: number;
+    monthly_wape_pct: number;
+    annual_wape_pct: number;
+    bias_pct: number;
+  };
 };
 export type CostItem = {
   key: string;
@@ -217,7 +244,8 @@ export type Result = {
   specific_yield: number;
   capacity_factor_pct: number;
   daily_hours: number;
-  energy_basis: "calibrated" | "physics";
+  energy_basis: "team" | "calibrated" | "physics";
+  team_model?: TeamModel | null;
   monthly: MonthRow[];
   physics: {
     annual_kwh: number;

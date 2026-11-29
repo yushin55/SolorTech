@@ -16,6 +16,7 @@ import {
   YAxis,
 } from "recharts";
 import { num } from "./api";
+import { basisLabel, energyBand } from "./energyBasis";
 import type { Result, Run } from "./types";
 
 // Validated categorical order (dataviz validator: all checks pass on white).
@@ -92,7 +93,7 @@ type Tone = "good" | "warn" | "bad";
 /** Plain-language conclusion of one completed run, shown above the details. */
 export function Verdict({ result }: { result: Result }) {
   const e = result.economics;
-  const cal = result.calibration;
+  const band = energyBand(result);
   const worst = result.stress.at(-1);
   const p10 = result.stress.find((s) => s.label.includes("P10"));
   const bc = e.bc ?? 0;
@@ -119,10 +120,10 @@ export function Verdict({ result }: { result: Result }) {
       <ul>
         <li>
           연간 <b>{num(result.annual_kwh / 1000, 0)} MWh</b> 발전이 예상됩니다
-          {cal && result.energy_basis === "calibrated" ? (
+          {band ? (
             <>
-              {" "}(<Term name="P10–P90" />{" "}
-              {num(cal.annual_p10_kwh / 1000, 0)}~{num(cal.annual_p90_kwh / 1000, 0)} MWh, K-water 운영실적 검증 기준).
+              {" "}({basisLabel(result)} · <Term name="P10–P90" />{" "}
+              {num(band.p10 / 1000, 0)}~{num(band.p90 / 1000, 0)} MWh, {band.source} 기준).
             </>
           ) : (
             " (물리 모델 단독, 실적 보정 전)."
@@ -154,6 +155,34 @@ export function Verdict({ result }: { result: Result }) {
     </section>
   );
 }
+/** What the team formula is, its coefficients and how well it held up on unseen plants. */
+function TeamModelCard({ result }: { result: Result }) {
+  const t = result.team_model!;
+  const v = t.validation;
+  const c = t.coefficients;
+  return (
+    <div className="team-model">
+      <p>
+        <b>{t.model_label}</b> — {t.formula}
+      </p>
+      <ul>
+        {Object.entries(t.terms).map(([k, text]) => (
+          <li key={k}>
+            {k} = {text}
+          </li>
+        ))}
+        <li>
+          계수 a={c.a}, γ={c.gamma}, η={c.eta}, β={c.beta} · {t.fitted_on}
+        </li>
+        <li>
+          {v.method}: 일별 WAPE {num(v.daily_wape_pct, 1)}% (보정 전 기준식 {num(v.baseline_daily_wape_pct, 1)}%),
+          월별 {num(v.monthly_wape_pct, 1)}%, 연간 {num(v.annual_wape_pct, 1)}%, 편향 {num(v.bias_pct, 1)}%
+        </li>
+      </ul>
+      <small>{t.limits.join(" ")}</small>
+    </div>
+  );
+}
 function Facts({ rows }: { rows: [string, ReactNode, string?][] }) {
   return (
     <dl className="step-facts">
@@ -171,11 +200,13 @@ function Facts({ rows }: { rows: [string, ReactNode, string?][] }) {
 }
 
 export function MonthlyEnergyChart({ result }: { result: Result }) {
-  const calibrated = result.energy_basis === "calibrated";
+  const calibrated = result.energy_basis !== "physics";
+  const showCalibration = result.energy_basis === "team" && result.monthly.some((m) => m.calibrated_kwh != null);
   const data = result.monthly.map((m) => ({
     month: `${m.month}월`,
     energy: m.energy_kwh / 1000,
     physics: m.physics_kwh / 1000,
+    kwater: m.calibrated_kwh != null ? m.calibrated_kwh / 1000 : undefined,
     band:
       calibrated && m.p10_kwh != null && m.p90_kwh != null
         ? [(m.energy_kwh - m.p10_kwh) / 1000, (m.p90_kwh - m.energy_kwh) / 1000]
@@ -198,7 +229,7 @@ export function MonthlyEnergyChart({ result }: { result: Result }) {
           <Legend wrapperStyle={{ fontSize: 12 }} />
           <Bar
             dataKey="energy"
-            name={calibrated ? "운영실적 보정 발전량 (P10–P90)" : "물리 모델 발전량"}
+            name={calibrated ? `${basisLabel(result)} 발전량 (P10–P90)` : "물리 모델 발전량"}
             fill={series[0]}
             radius={[4, 4, 0, 0]}
             maxBarSize={28}
@@ -214,6 +245,16 @@ export function MonthlyEnergyChart({ result }: { result: Result }) {
               stroke={series[2]}
               strokeWidth={2}
               dot={{ r: 4, strokeWidth: 2, stroke: "#fff" }}
+            />
+          )}
+          {showCalibration && (
+            <Line
+              dataKey="kwater"
+              name="K-water 운영실적 보정 (참고)"
+              stroke={series[1]}
+              strokeWidth={2}
+              strokeDasharray="4 3"
+              dot={false}
             />
           )}
         </ComposedChart>
@@ -236,6 +277,7 @@ export function ReviewSteps({
   const { site, equipment, costs, revenue } = result.steps;
   const e = result.economics;
   const cal = result.calibration;
+  const team = result.team_model;
   // Short label and headline number per step for the board view.
   const highlights: Record<string, [string, string]> = {
     site: ["설치대상지", site.structure_type === "seasonal" ? "가변형" : `고정형 ${site.tilt}°`],
@@ -363,9 +405,9 @@ export function ReviewSteps({
         summary={
           <>
             {result.physics.years.length}년 실제 기상으로 계산하면 연간 <b>{num(result.annual_kwh / 1000, 0)} MWh</b>
-            {result.energy_basis === "calibrated"
-              ? ` (운영실적 보정 후, 보정 전 물리 모델보다 ${num((1 - result.annual_kwh / result.physics.annual_kwh) * 100, 1)}% 낮음)`
-              : " (물리 모델 단독)"}
+            {result.energy_basis === "physics"
+              ? " (물리 모델 단독)"
+              : ` (${basisLabel(result)}, 물리 모델 단독보다 ${num(Math.abs(1 - result.annual_kwh / result.physics.annual_kwh) * 100, 1)}% ${result.annual_kwh <= result.physics.annual_kwh ? "낮음" : "높음"})`}
             입니다.
           </>
         }
@@ -393,14 +435,23 @@ export function ReviewSteps({
           </div>
         </div>
         <MonthlyEnergyChart result={result} />
+        {team && result.energy_basis === "team" && <TeamModelCard result={result} />}
         <p className="hint">
-          {cal && result.energy_basis === "calibrated"
+          {result.energy_basis === "team" && team
+            ? `오차 막대는 ${team.band_basis}입니다.${cal ? ` 점선은 K-water 운영실적 보정 모델(${cal.model_label})로 계산한 참고값입니다.` : ""}`
+            : cal && result.energy_basis === "calibrated"
             ? `${cal.model_label} · 오차 막대는 ${cal.band_basis}(발전소 ${cal.band_plants}곳)의 월별 P10–P90입니다. 장소 분리 검증 월 MAPE ${num(cal.validation.all.mape_pct, 1)}%${cal.validation.floating ? `, 수상 ${num(cal.validation.floating.mape_pct, 1)}%` : ""}.`
             : "물리 모델 단독 결과입니다. 운영실적 보정 전 값이므로 실제보다 높게 나올 수 있습니다."}
           {cal?.excluded_plant && " 재현 대상 발전소는 보정 모델 학습에서 제외했습니다."}
         </p>
         <YearRange
-          rows={cal && result.energy_basis === "calibrated" ? cal.annual_by_year : result.physics.annual_by_year}
+          rows={
+            team && result.energy_basis === "team"
+              ? team.annual_by_year
+              : cal && result.energy_basis === "calibrated"
+                ? cal.annual_by_year
+                : result.physics.annual_by_year
+          }
         />
       </Step>
       <Step
