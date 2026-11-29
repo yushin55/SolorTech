@@ -387,6 +387,8 @@ beforeEach(() => {
         const d = designs.find((d) => path.includes(d.id))!;
         Object.assign(d, body, { updated_at: String(++clock) });
         value = d;
+      } else if (method === "POST" && path.endsWith("/weather")) {
+        value = { total_years: 30, ready_years: 30, complete: true, retry_after_s: 0 };
       } else if (method === "POST" && path.endsWith("/runs")) {
         const d = designs.find((d) => path.includes(d.id))!;
         const r: Run = {

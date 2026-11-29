@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from . import calibration, generation, kma, kwater, mapfeatures, regulations, roofprints, solar_regions, solartech, stations, weather
+from . import calibration, energy_cache, generation, kma, kwater, mapfeatures, regulations, roofprints, solar_regions, solartech, stations, weather
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
 from .legacy_data import readable
@@ -213,9 +213,28 @@ def create_app(repository=None, seed=None):
     async def lifespan(app):
         repo = repository or create_repository()
         app.state.repo = repo
-        app.state.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="solar-analysis")
+        energy_cache.configure(repo)
+        # Keep downloaded weather in the repository when it outlives the instance
+        # (Firestore); a local SQLite file is wiped with the instance anyway.
+        shared = os.getenv("WEATHER_SHARED_CACHE", "auto").lower()
+        if shared == "repository" or (shared == "auto" and type(repo).__name__.startswith("Firestore")):
+            weather.configure_store(repo)
+        # One run peaks near 300 MB on a 30-year record; two at once can exceed a
+        # 512 MB instance. Default to one worker; raise it on larger instances.
+        workers = max(1, int(os.getenv("ANALYSIS_WORKERS", "1")))
+        app.state.executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="solar-analysis")
+        # With several Cloud Run instances sharing Firestore, a cold start must not
+        # fail a run another instance is still computing: in sync mode only runs
+        # older than the request timeout are treated as abandoned.
+        stale_after = int(os.getenv("STALE_RUN_SECONDS", "900")) if os.getenv("RUN_MODE", "").lower() == "sync" else 0
+        cutoff = datetime.now(timezone.utc).timestamp() - stale_after
         for run in repo.list("runs"):
-            if run["status"] == "running":
+            started = run.get("updated_at") or run.get("created_at")
+            try:
+                fresh = stale_after and started and datetime.fromisoformat(started).timestamp() > cutoff
+            except ValueError:
+                fresh = False
+            if run["status"] == "running" and not fresh:
                 run.update(status="failed", error="서버 재시작으로 분석이 중단되었습니다. 다시 실행하세요.", updated_at=now())
                 repo.put("runs", run)
         migrate_v2(repo)
@@ -225,6 +244,8 @@ def create_app(repository=None, seed=None):
             repo.put("meta", {"id": "kwater_seeded", "created_at": now()})
         yield
         app.state.executor.shutdown(wait=True)
+        energy_cache.configure(None)
+        weather.configure_store(None)
         if repository is None:
             repo.close()
 
@@ -760,21 +781,51 @@ def create_app(repository=None, seed=None):
         touch(repo, original["project_id"])
         return design
 
+    def weather_step(candidate):
+        """One bounded step of fetching a site's 30-year weather (see weather.prepare).
+
+        Kept under the hosting proxies' limits (Vercel waits 120 s for a first
+        byte); the client repeats it until complete and shows the progress.
+        """
+        try:
+            return weather.prepare(candidate["latitude"], candidate["longitude"], weather.long_term_years(),
+                                   budget_seconds=float(os.getenv("WEATHER_STEP_SECONDS", "25")))
+        except ConnectionError as error:
+            raise HTTPException(502, str(error)) from error
+
+    @app.post("/api/candidates/{identifier}/weather")
+    def prepare_weather(identifier: str, request: Request):
+        return weather_step(find(request.app.state.repo, "candidates", identifier))
+
     @app.post("/api/designs/{identifier}/runs", status_code=202)
     def start_run(identifier: str, request: Request):
         repo = request.app.state.repo
         design = find(repo, "designs", identifier)
         project = find(repo, "projects", design["project_id"])
         candidate = find(repo, "candidates", design["candidate_id"])
-        running = [item for item in repo.list("runs") if item["status"] == "running"]
-        if len(running) >= 8:
-            raise HTTPException(429, "분석 대기열이 가득 찼습니다. 잠시 후 다시 실행하세요.")
+        # RUN_MODE=sync computes inside the request. Required on Cloud Run with
+        # request-based billing, where CPU is withdrawn once the response is sent
+        # and a background thread would stall mid-analysis.
+        sync = os.getenv("RUN_MODE", "background").lower() == "sync"
+        if sync:
+            status = weather_step(candidate)
+            if not status["complete"]:
+                raise HTTPException(409, f"기상자료를 준비하는 중입니다({status['ready_years']}/{status['total_years']}년). "
+                                         "새 후보지는 Open-Meteo 무료 요청 한도 때문에 몇 분 걸릴 수 있습니다. 잠시 후 다시 분석하세요.")
+        if not sync:
+            running = [item for item in repo.list("runs") if item["status"] == "running"]
+            if len(running) >= 8:
+                raise HTTPException(429, "분석 대기열이 가득 찼습니다. 잠시 후 다시 실행하세요.")
         snapshot = copy.deepcopy({"project": project, "candidate": candidate, "design": design,
                                    "engine_version": VERSION,
                                    "weather": {"source": weather.SOURCE, "years": weather.long_term_years()}})
         run = record({"project_id": project["id"], "design_id": identifier, "status": "running", "snapshot": snapshot, "result": None, "error": None})
         repo.put("runs", run)
-        request.app.state.executor.submit(execute_run, repo, run["id"], snapshot)
+        if sync:
+            execute_run(repo, run["id"], snapshot)
+            run = repo.get("runs", run["id"]) or run
+        else:
+            request.app.state.executor.submit(execute_run, repo, run["id"], snapshot)
         touch(repo, project["id"])
         return {key: value for key, value in run.items() if key not in {"snapshot", "result"}}
 

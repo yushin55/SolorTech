@@ -1,0 +1,78 @@
+# Cloud Run 배포 (Firebase 프로젝트 = Google Cloud 프로젝트, Blaze 요금제 필요)
+#
+# 한 번만 준비:
+#   1) Secret Manager에 비공개 데이터 레포 읽기 토큰을 "data-token" 이름으로 저장
+#   2) Firestore 데이터베이스(Native 모드) 생성
+#   3) docs/cloud-run.md 의 권한 설정
+# 배포:
+#   gcloud builds submit --config cloudbuild.yaml --substitutions=_DATA_REPO=소유자/레포
+#
+# 원본 자료는 BuildKit 시크릿으로만 빌드에 쓰이고 이미지에 남지 않는다(Render와 같은 방식).
+
+substitutions:
+  _REGION: asia-northeast3          # 서울
+  _SERVICE: soomyeon-api
+  _REPOSITORY: soomyeon
+  _DATA_REPO: ""                    # 필수: 비공개 데이터 레포 "소유자/레포"
+  _R2_ENDPOINT: ""                  # 선택: https://<계정ID>.r2.cloudflarestorage.com
+  _R2_BUCKET: ""                    # 권장: 비우면 R2 없이 배포 (인스턴스가 새로 뜰 때마다 새 지점 기상을 다시 받음)
+
+timeout: 1800s                      # 평년 기상 미리받기(최대 5분)·보정 모델 빌드 포함
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  # machineType을 지정하지 않는다: 무료 빌드 시간(월 2,500분)은 기본 e2-standard-2에만 적용된다.
+
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/data-token/versions/latest
+      env: DATA_TOKEN
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    secretEnv: [DATA_TOKEN]
+    env: [DOCKER_BUILDKIT=1]
+    args:
+      - -c
+      - |
+        test -n "${_DATA_REPO}" || { echo "_DATA_REPO 치환값이 필요합니다"; exit 1; }
+        printf '%s' "$$DATA_TOKEN" > /workspace/.data_token
+        docker build -f deploy/backend.Dockerfile \
+          --build-arg DATA_REPO=${_DATA_REPO} \
+          --secret id=data_token,src=/workspace/.data_token \
+          -t ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID .
+        status=$$?
+        rm -f /workspace/.data_token
+        exit $$status
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: [push, "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID"]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -e
+        ENV="STORAGE_BACKEND=firestore,FIRESTORE_USE_ADC=true,FIREBASE_PROJECT_ID=$PROJECT_ID,RUN_MODE=sync,ANALYSIS_WORKERS=1,SEED_DEMO=true,GEOCODING_PROVIDER=local,WATER_PROVIDER=overpass"
+        EXTRA=""
+        # 선택: R2 기상 공유 캐시. _R2_BUCKET을 주면 Secret Manager의 r2-access-key-id / r2-secret-access-key를 연결한다.
+        if [ -n "${_R2_BUCKET}" ]; then
+          ENV="$$ENV,R2_ENDPOINT=${_R2_ENDPOINT},R2_BUCKET=${_R2_BUCKET}"
+          EXTRA="--set-secrets=R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest"
+        fi
+        # 요청 기반 과금(무료 사용량 적용). 응답 뒤 CPU가 끊기므로 RUN_MODE=sync가 필수.
+        # --max-instances=3: 비용 상한 안전장치.
+        gcloud run deploy ${_SERVICE} \
+          --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID \
+          --region=${_REGION} --allow-unauthenticated \
+          --cpu-throttling --cpu=1 --memory=1Gi --concurrency=8 --timeout=300 \
+          --min-instances=0 --max-instances=3 \
+          --set-env-vars="$$ENV" $$EXTRA
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID

@@ -24,6 +24,8 @@ RUN --mount=type=secret,id=data_token,required=true \
      || echo "WARNING: 설비정보·발전실적 가져오기 실패 - 해당 화면은 비어 있습니다") \
  && (python scripts/build_calibration.py \
      || echo "WARNING: 보정 모델 생성 실패 - 물리 모델만으로 실행됩니다") \
+ && (python scripts/prefetch_weather.py \
+     || echo "WARNING: 평년 기상 미리받기 실패 - 첫 분석 때 내려받습니다") \
  && rm -rf /raw
 
 EXPOSE 8000

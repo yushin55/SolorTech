@@ -4,6 +4,9 @@ Weather is always supplied by the caller (observed/reanalysis history from
 ``app.weather``); no synthetic or typical-year generator exists in this engine.
 """
 
+import threading
+from collections import OrderedDict
+
 import numpy as np
 import pandas as pd
 import pvlib
@@ -12,6 +15,36 @@ from .common import ENGINE_VERSION, TIMEZONE, capacities, number
 
 REQUIRED = ["ghi", "dni", "dhi", "temp_air", "wind_speed"]
 SEASONS = {"spring": (3, 4, 5), "summer": (6, 7, 8), "autumn": (9, 10, 11), "winter": (12, 1, 2)}
+
+# Solar position over a 30-year hourly record is the costliest step of a run
+# (~1.5 s of CPU) and one run needs it three times on the same timestamps
+# (site physics, calibration reference, orientation table). Keep the last few.
+_SOLAR_CACHE = OrderedDict()
+_SOLAR_LOCK = threading.Lock()
+_SOLAR_CACHE_SIZE = 4
+
+
+def solar_position(midpoint, latitude, longitude):
+    """(apparent zenith, azimuth) ndarrays for interval midpoints, memoised."""
+    stamps = midpoint.asi8
+    key = (round(float(latitude), 6), round(float(longitude), 6), len(stamps),
+           int(stamps[0]) if len(stamps) else 0, int(stamps[-1]) if len(stamps) else 0,
+           int(stamps[::97].sum()) if len(stamps) else 0)
+    with _SOLAR_LOCK:
+        cached = _SOLAR_CACHE.get(key)
+        if cached is not None:
+            _SOLAR_CACHE.move_to_end(key)
+            return cached
+    solar = pvlib.solarposition.get_solarposition(midpoint, latitude, longitude, altitude=50)
+    zenith = solar.apparent_zenith.to_numpy()
+    azimuth = solar.azimuth.to_numpy()
+    zenith.flags.writeable = False
+    azimuth.flags.writeable = False
+    with _SOLAR_LOCK:
+        _SOLAR_CACHE[key] = (zenith, azimuth)
+        while len(_SOLAR_CACHE) > _SOLAR_CACHE_SIZE:
+            _SOLAR_CACHE.popitem(last=False)
+    return zenith, azimuth
 
 
 def _weather_intervals(weather):
@@ -97,10 +130,8 @@ def simulate(equipment, latitude, longitude, frame, durations):
     albedo = number(equipment, "albedo", default=.06, minimum=0, maximum=1)
     warnings = []
     midpoint = frame.index + pd.to_timedelta(durations / 2, unit="h")
-    solar = pvlib.solarposition.get_solarposition(midpoint, latitude, longitude, altitude=50)
     # Work as ndarrays to avoid alignment between starts and midpoint timestamps.
-    zenith = solar.apparent_zenith.to_numpy()
-    sun_azimuth = solar.azimuth.to_numpy()
+    zenith, sun_azimuth = solar_position(midpoint, latitude, longitude)
     irradiance = pvlib.irradiance.get_total_irradiance(
         tilt, azimuth, zenith, sun_azimuth, frame.dni.to_numpy(), frame.ghi.to_numpy(),
         frame.dhi.to_numpy(), albedo=albedo, model="isotropic")
@@ -282,9 +313,7 @@ def orientation_poa(latitude, longitude, weather, combos, albedo=.2):
     """
     frame, durations, *_ = _weather_intervals(weather)
     midpoint = frame.index + pd.to_timedelta(durations / 2, unit="h")
-    solar = pvlib.solarposition.get_solarposition(midpoint, latitude, longitude, altitude=50)
-    zenith = solar.apparent_zenith.to_numpy()
-    sun_azimuth = solar.azimuth.to_numpy()
+    zenith, sun_azimuth = solar_position(midpoint, latitude, longitude)
     night = zenith >= 90
     dni, ghi, dhi = frame.dni.to_numpy(), frame.ghi.to_numpy(), frame.dhi.to_numpy()
     years = max(1, len(set(frame.index.year)))

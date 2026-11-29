@@ -8,7 +8,9 @@ validated on K-water operating records.
 
 import math
 
-from .. import calibration, kma, stations, weather
+import pvlib
+
+from .. import calibration, energy_cache, kma, stations, weather
 from . import catalog, guideline, siting
 from .common import ENGINE_VERSION, integer, number
 from .energy import long_term_energy, orientation_poa
@@ -208,11 +210,8 @@ def run_analysis(snapshot):
     # ③ 연간 발전량: 물리 모델 + 운영실적 보정
     years = snapshot.get("weather", {}).get("years") or weather.long_term_years()
     irradiance, irradiance_info = calibration.irradiance_correction(latitude, longitude)
-    frame = weather.scale_irradiance(weather.hourly(latitude, longitude, years), irradiance)
-    physics = long_term_energy(equipment, latitude, longitude, frame)
-    reference = long_term_energy(calibration.standard_equipment(equipment["tilt"], equipment["azimuth"], floating)
-                                 | ({"seasonal_tilts": equipment["seasonal_tilts"]} if equipment.get("seasonal_tilts") else {}),
-                                 latitude, longitude, frame)
+    bundle = energy_bundle(equipment, latitude, longitude, years, irradiance, floating)
+    physics, reference = bundle["physics"], bundle["reference"]
     # Equipment-sheet imports are reviewed with physics only (never fed to the calibration model).
     calibrated = None if asset_source else calibration.apply(reference, {"latitude": latitude, "longitude": longitude, "capacity_kw": dc_kw,
                                                "type": "floating" if floating else candidate.get("site_type", "plant")},
@@ -258,7 +257,7 @@ def run_analysis(snapshot):
     first_revenue = economics["first_year_revenue"]
     monthly_revenue = [{"month": row["month"], "energy_kwh": row["energy_kwh"],
                         "revenue": first_revenue * row["energy_kwh"] / annual if annual else 0.} for row in monthly]
-    angles = _orientation_table(equipment, latitude, longitude, frame, annual)
+    angles = _orientation_table(equipment, bundle["orientation"], annual)
     nearby = stations.nearest(latitude, longitude, 3)
 
     result = {
@@ -397,19 +396,55 @@ def _price_scenarios(annual, capex, operating, finance, purpose, economics):
     return rows
 
 
-def _orientation_table(equipment, latitude, longitude, frame, annual):
+def _orientation_combos(equipment):
+    tilt = float(equipment["tilt"])
+    azimuth = float(equipment["azimuth"])
+    tilts = sorted({0., 10., 20., 30., 40., 50., round(tilt, 1)})
+    azimuths = sorted({90., 135., 180., 225., 270., round(azimuth, 1)})
+    return [(t, a) for t in tilts for a in azimuths]
+
+
+def energy_bundle(equipment, latitude, longitude, years, irradiance, floating):
+    """Step ③'s weather-driven outputs, reused when the energy inputs repeat.
+
+    Physics, the 1 kWp calibration reference and the orientation comparison
+    depend only on the site, the non-price equipment inputs, the weather years
+    and the engine; cost and finance edits (steps ④~⑥) therefore reuse them
+    instead of re-running 30 years of hourly physics (see app.energy_cache).
+    """
+    reference_equipment = (calibration.standard_equipment(equipment["tilt"], equipment["azimuth"], floating)
+                           | ({"seasonal_tilts": equipment["seasonal_tilts"]} if equipment.get("seasonal_tilts") else {}))
+    key = energy_cache.make_key(
+        engine=ENGINE_VERSION, pvlib=pvlib.__version__, weather=weather.SOURCE,
+        latitude=latitude, longitude=longitude, years=sorted(int(year) for year in years),
+        irradiance=irradiance, floating=floating, reference=reference_equipment,
+        equipment={key: value for key, value in equipment.items() if "price" not in key})
+
+    def compute():
+        frame = weather.scale_irradiance(weather.hourly(latitude, longitude, years), irradiance)
+        physics = long_term_energy(equipment, latitude, longitude, frame)
+        reference = long_term_energy(reference_equipment, latitude, longitude, frame)
+        try:  # the comparison is auxiliary; never fail the run for it
+            orientation = orientation_poa(latitude, longitude, frame, _orientation_combos(equipment),
+                                          equipment.get("albedo", .2))
+        except Exception:
+            orientation = None
+        return {"physics": physics, "reference": reference, "orientation": orientation}
+
+    return energy_cache.get_or_compute(key, compute)
+
+
+def _orientation_table(equipment, rows, annual):
     """Estimated annual energy for other tilt/azimuth choices on the same weather.
 
     Scales the analysed annual energy by the ratio of plane-of-array irradiation.
     Seasonal (가변형) structures are compared on their fixed-equivalent tilt.
     """
     try:
+        if not rows:
+            return None
         tilt = float(equipment["tilt"])
         azimuth = float(equipment["azimuth"])
-        tilts = sorted({0., 10., 20., 30., 40., 50., round(tilt, 1)})
-        azimuths = sorted({90., 135., 180., 225., 270., round(azimuth, 1)})
-        combos = [(t, a) for t in tilts for a in azimuths]
-        rows = orientation_poa(latitude, longitude, frame, combos, equipment.get("albedo", .2))
         base = next(row["poa_kwh_m2"] for row in rows if row["tilt"] == round(tilt, 1) and row["azimuth"] == round(azimuth, 1))
         if base <= 0:
             return None

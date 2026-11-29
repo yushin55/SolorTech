@@ -57,8 +57,11 @@ class FirestoreRepository:
         project = os.getenv("FIREBASE_PROJECT_ID")
         emulator = os.getenv("FIRESTORE_EMULATOR_HOST")
         credential_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
-        if not project or not (emulator or credential_path):
-            raise RuntimeError("Firestore requires FIREBASE_PROJECT_ID and emulator or server credential configuration.")
+        # On Cloud Run, Application Default Credentials come from the service's
+        # identity, so no key file is needed; FIRESTORE_USE_ADC=true opts in.
+        use_adc = os.getenv("FIRESTORE_USE_ADC", "").lower() == "true"
+        if not project or not (emulator or credential_path or use_adc):
+            raise RuntimeError("Firestore requires FIREBASE_PROJECT_ID and emulator, server credential or FIRESTORE_USE_ADC configuration.")
         options = {"projectId": project}
         if emulator:
             # The emulator accepts a non-sensitive placeholder credential and never contacts Google.
@@ -70,7 +73,8 @@ class FirestoreRepository:
             try:
                 app = firebase_admin.get_app(app_name)
             except ValueError:
-                app = firebase_admin.initialize_app(credentials.Certificate(credential_path), options, name=app_name)
+                credential = credentials.Certificate(credential_path) if credential_path else credentials.ApplicationDefault()
+                app = firebase_admin.initialize_app(credential, options, name=app_name)
             self.client = firestore.client(app=app)
         self.prefix = os.getenv("FIRESTORE_COLLECTION_PREFIX", "solar_")
         self.lock = threading.RLock()
