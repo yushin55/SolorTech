@@ -63,11 +63,20 @@ export async function prepareWeather(
   candidateId: string,
   onProgress?: (status: WeatherStatus) => void,
   maxSteps = 40,
-): Promise<WeatherStatus> {
+): Promise<WeatherStatus | null> {
   for (let step = 0; step < maxSteps; step++) {
-    const status = await api<WeatherStatus>(`/candidates/${candidateId}/weather`, {
-      method: "POST",
-    });
+    let status: WeatherStatus;
+    try {
+      status = await api<WeatherStatus>(`/candidates/${candidateId}/weather`, {
+        method: "POST",
+      });
+    } catch (e) {
+      // A server without this step (older deployment) downloads during the
+      // analysis itself, so there is nothing to prepare here.
+      if (e instanceof Error && /not found/i.test(e.message)) return null;
+      throw e;
+    }
+    if (!status || typeof status.complete !== "boolean") return null;
     if (status.complete) return status;
     onProgress?.(status);
     if (status.retry_after_s > 0)
