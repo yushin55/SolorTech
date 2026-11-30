@@ -328,6 +328,25 @@ describe("Leaflet runtime and geometry editing", () => {
     fireEvent.click(screen.getByRole("button", { name: "현재 지도 중심에 후보지 추가" }));
     expect(onAddCandidate).toHaveBeenCalledWith({ latitude: map.getCenter().lat, longitude: map.getCenter().lng });
   });
+  it("shows the edit tools before any candidate and turns a drawn boundary into a new candidate", async () => {
+    const { map, onAddCandidate, onUpdate } = renderMap({ candidate: null, selectedDesignId: null });
+    const toolbar = screen.getByRole("toolbar", { name: "지도 편집 도구" });
+    expect(within(toolbar).getByRole("button", { name: "후보 경계 그리기" }).hasAttribute("disabled")).toBe(false);
+    expect(within(toolbar).getByRole("button", { name: "제외 구역 그리기" }).hasAttribute("disabled")).toBe(true);
+    expect(within(toolbar).getByRole("button", { name: "전력 연결점 지정" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(within(toolbar).getByRole("button", { name: "후보 경계 그리기" }));
+    act(() => {
+      map.fire("click", { latlng: L.latLng(37.25, 127.01) });
+      map.fire("click", { latlng: L.latLng(37.26, 127.02) });
+      map.fire("click", { latlng: L.latLng(37.27, 127.01) });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "경계 저장 (3)" }));
+    await waitFor(() => expect(onAddCandidate).toHaveBeenCalledTimes(1));
+    expect(onAddCandidate).toHaveBeenCalledWith({
+      latitude: (37.25 + 37.26 + 37.27) / 3, longitude: (127.01 + 127.02 + 127.01) / 3,
+      geometry: { type: "Polygon", coordinates: [[[127.01, 37.25], [127.02, 37.26], [127.01, 37.27], [127.01, 37.25]]] } });
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
   it("closes drawn polygons and saves longitude before latitude without identifying an object", async () => {
     const { map, onUpdate } = renderMap();
     fireEvent.click(screen.getByRole("button", { name: "후보 경계 그리기" }));

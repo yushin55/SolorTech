@@ -52,7 +52,8 @@ type Props = {
   runs: Run[];
   selectedDesignId?: string;
   onSelectCandidate: (id: string) => void;
-  onAddCandidate: (position: { latitude: number; longitude: number }) => void;
+  /** New candidate at a point, or from a boundary drawn before any candidate exists. */
+  onAddCandidate: (position: { latitude: number; longitude: number; geometry?: Polygon }) => void;
   onUpdate: (data: Partial<Candidate>) => Promise<void>;
   onAnalyzeAll?: () => void;
   selection: MapSelection;
@@ -397,7 +398,9 @@ export default function MapView({
           clickSelection.current({ latitude: event.latlng.lat, longitude: event.latlng.lng });
           return;
         }
-        if (!current.candidate) return;
+        // A boundary can be drawn before any candidate exists (it becomes a new one);
+        // exclusions and the grid point belong to an existing candidate.
+        if (!current.candidate && modeRef.current !== "polygon") return;
         const point = [event.latlng.lng, event.latlng.lat];
         if (modeRef.current === "grid")
           void current
@@ -983,13 +986,23 @@ export default function MapView({
     };
   }, [target, ready]);
   async function complete() {
-    if (!candidate || draft.length < 3) return;
+    if (draft.length < 3 || (!candidate && mode !== "polygon")) return;
     setBusy(true);
     try {
       const geometry: Polygon = {
         type: "Polygon",
         coordinates: [[...draft, draft[0]]],
       };
+      const centre = {
+        latitude: draft.reduce((sum, p) => sum + p[1], 0) / draft.length,
+        longitude: draft.reduce((sum, p) => sum + p[0], 0) / draft.length,
+      };
+      if (!candidate) {
+        onAddCandidate({ ...centre, geometry });
+        setMode("view");
+        setDraft([]);
+        return;
+      }
       await onUpdate(
         mode === "exclusion"
           ? { exclusions: [...candidate.exclusions, geometry] }
@@ -1130,14 +1143,17 @@ export default function MapView({
         {!viewportHint && roofStatus === "loading" && <span>추가 건축물 경계 조회 중…</span>}
         {!viewportHint && roofStatus === "unavailable" && <span>추가 건축물 자료 연결 실패 · OpenStreetMap 경계 표시</span>}
       </div>
-      {candidate && (
+      {(
         <div className="map-modes" role="toolbar" aria-label="지도 편집 도구">
           {tools.map((t) => (
             <button
               key={t.id}
               aria-label={t.name}
               aria-pressed={mode === t.id}
-              disabled={!ready}
+              disabled={!ready || (!candidate && t.id !== "view" && t.id !== "polygon")}
+              title={!candidate && t.id !== "view" && t.id !== "polygon"
+                ? "경계를 그리거나 후보지를 고른 뒤 쓸 수 있습니다." : !candidate && t.id === "polygon"
+                ? "지도를 눌러 꼭짓점을 찍고 저장하면 새 후보지가 됩니다." : undefined}
               className={mode === t.id ? "active" : ""}
               onClick={() => {
                 setMode(t.id);

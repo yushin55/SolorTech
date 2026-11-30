@@ -40,6 +40,7 @@ import type {
   Catalog,
   Design,
   Plant,
+  Polygon,
   Project,
   Run,
   Settings,
@@ -553,16 +554,16 @@ export default function App() {
       handleError(e);
     }
   }
-  function newCandidate(position?: { latitude: number; longitude: number }) {
+  function newCandidate(position?: { latitude: number; longitude: number; geometry?: Polygon }) {
     const lat = position?.latitude ?? 36.55,
       lng = position?.longitude ?? 127.02;
     const c: Candidate = {
       id: "",
       project_id: projectId,
-      name: "새 수면 후보지",
+      name: position?.geometry ? "직접 그린 후보지" : "새 수면 후보지",
       latitude: lat,
       longitude: lng,
-      geometry: {
+      geometry: position?.geometry ?? {
         type: "Polygon",
         coordinates: [
           [
