@@ -363,6 +363,21 @@ export default function App() {
   // 첫 화면은 빈 지도에서 사용자가 부지를 직접 고르게 한다(멘토 피드백 11/17):
   // 처음 불러올 때는 후보지·설계를 미리 고르지 않고, 이후 갱신에서는 기존 선택을 유지한다.
   const firstWorkspace = useRef(true);
+  // 로고: 처음 열었을 때와 같은 첫 화면(시작 검토 · 1단계 · 후보지 미선택 · 지도 초기 위치)으로 돌아간다.
+  const [homeKey, setHomeKey] = useState(0);
+  function goHome() {
+    const start = projects.find((v) => v.start) ?? projects[0];
+    firstWorkspace.current = true;
+    setPage("review");
+    setStep(1);
+    setCandidateId("");
+    setDesignId("");
+    setHistoryId("");
+    setActiveRun(null);
+    setHomeKey((k) => k + 1);
+    if (start && start.id !== projectId) setProjectId(start.id);
+    else if (projectId) void refreshWorkspace(projectId).catch(handleError);
+  }
   const refreshWorkspace = useCallback(async (id: string) => {
     const w = await api<Workspace>(`/projects/${id}/workspace`);
     setWorkspace(w);
@@ -1004,7 +1019,7 @@ export default function App() {
           href="#"
           onClick={(e) => {
             e.preventDefault();
-            setPage("review");
+            goHome();
           }}
         >
           <img src="/solartech-logo.png" alt="SolarTech" width="200" height="40" />
@@ -1172,7 +1187,7 @@ export default function App() {
           <>
             {page === "review" && (
               <Wizard
-                key={projectId}
+                key={`${projectId}:${homeKey}`}
                 step={step}
                 setStep={setStep}
                 workspace={workspace}

@@ -640,6 +640,16 @@ it("starts without a preselected site and explains locked steps", async () => {
   expect(screen.queryByRole("heading", { name: /2단계/ })).toBeNull();
 });
 
+it("returns to the first screen (step 1, no site selected) when the logo is clicked", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await analyseFromStart(user);
+  await user.click(screen.getByRole("link", { name: /SolarTech/ }));
+  const saved = await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  await waitFor(() => expect((saved as HTMLSelectElement).value).toBe(""));
+  expect(screen.queryByRole("heading", { name: "③ 설치용량 및 연간발전량" })).toBeNull();
+});
+
 describe("team v8 energy in step ③", () => {
   it("shows the forecast period, station, conservative–optimistic range and v1 as a reference", async () => {
     const { ReviewSteps, Verdict } = await import("../src/Steps");
