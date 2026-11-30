@@ -1,8 +1,10 @@
 # 팀 v8 예측식
 
 - `solartech_pv_forecast.py`: 팀 원본 코드 (서경, 2026-11-30). 식·계수 이력을 맞추기 위해 수정하지 않는다.
-- `observations.npz`: 33개 관측소 일자료 ZIP에서 날짜·관측소·평균기온·일사량·강수량·일조율만 뽑은 파일.
+- `observations.npz`: ASOS 일자료 ZIP 2개(33곳 + 나머지 63곳 = 96곳)에서 날짜·관측소·평균기온·일사량·강수량·일조율만 뽑은 파일.
+  - 일사 자료가 있는 88곳이 들어 있고, 그중 12개월 모두 같은 달 10년 이상인 36곳을 예측에 쓴다.
+  - 63곳 자료는 비 안 온 날 일강수량이 빈 칸이라, 빌드 때 그 날의 다른 값이 있으면 0 mm로 채운다.
   - 출처: 기상청 기상자료개방포털 종관기상관측(ASOS) 일자료 (공공누리 출처표시)
-  - 마지막 관측일: 2026-07-31
-  - 새 자료로 바꾸기: `python scripts/build_v8_weather.py <관측소 ZIP> app/v8/observations.npz`
+  - 마지막 관측일: 2026-11-29 (63곳), 2026-11-24 (33곳)
+  - 새 자료로 바꾸기: 관측소 ZIP들을 한 폴더에 넣고 `python scripts/build_v8_weather.py <폴더> app/v8/observations.npz`
 - 서버 연결과 계수: `app/team_v8.py`, `app/team_v8.json`

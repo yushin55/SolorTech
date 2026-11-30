@@ -106,3 +106,25 @@ def test_falls_back_to_team_formula_without_station_data(snapshot, rainy_weather
     assert result["energy_basis"] == "team" and result["team_v8"] is None
     assert any("v8" in warning for warning in result["provenance"]["warnings"])
     team_v8.forecaster.cache_clear()
+
+
+def test_merged_stations_pick_nearer_station_with_ten_years():
+    from datetime import date
+    model = team_v8.forecaster()
+    assert len(model.histories) >= 30  # 33곳 + 63곳 합친 자료
+    result = team_v8.forecast(36.59, 128.78, 1000, 30, 180, as_of=date(2026, 11, 30))  # 안동댐
+    assert result["station"]["name"] == "안동" and result["station"]["distance_km"] < 10
+
+
+def test_build_fills_dry_day_rain():
+    import importlib.util
+    from pathlib import Path
+    import pandas as pd
+    path = Path(__file__).resolve().parents[1] / "scripts" / "build_v8_weather.py"
+    spec = importlib.util.spec_from_file_location("build_v8_weather", path)
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    frame = pd.DataFrame({"temperature_c": [1.0, None], "ghi_kwh_m2": [2.0, 2.0],
+                          "sunshine_ratio": [.5, .5], "rain_mm": [None, None]})
+    filled = build.fill_dry_days(frame).rain_mm.tolist()
+    assert filled[0] == 0.0 and pd.isna(filled[1])

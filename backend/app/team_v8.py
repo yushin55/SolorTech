@@ -5,7 +5,7 @@
 
 * 관측 자료: 33개 관측소 ZIP을 서버가 켜질 때마다 읽으면 메모리가 230MB 넘게
   늘어나 512MB 무료 서버에 맞지 않는다. ``scripts/build_v8_weather.py``
-  등으로 필요한 열만 뽑은 numpy 파일(1.4MB, ``app/v8/observations.npz``)만 읽는다. parquet은
+  등으로 필요한 열만 뽑은 numpy 파일(4MB, 96개 ASOS 중 일사 자료가 있는 88곳, ``app/v8/observations.npz``)만 읽는다. parquet은
   읽을 때 pyarrow 메모리 풀이 30MB 넘게 남아 쓰지 않는다.
 * 관측소 선택: 같은 달 자료가 ``min_history_years`` (기본 10)년 이상인 가장
   가까운 관측소. 원본 기본값(3)은 최근 관측을 시작한 관측소를 골라 몇 년치
@@ -27,7 +27,7 @@ import pandas as pd
 from .v8 import solartech_pv_forecast as v8
 
 SPEC_FILE = Path(__file__).with_name("team_v8.json")
-# 기상청 공개 관측자료(33개 관측소 일자료)를 변환한 파일을 코드에 함께 둔다(1.4MB).
+# 기상청 공개 관측자료(ASOS 33곳 + 63곳 일자료)를 변환한 파일을 코드에 함께 둔다(4MB).
 # 빌드 때 데이터 레포에서 새로 만든 파일(data/v8)이 있으면 그것을 먼저 쓴다.
 BUNDLED_FILE = Path(__file__).with_name("v8") / "observations.npz"
 BUILT_FILE = Path(__file__).resolve().parents[1] / "data" / "v8" / "observations.npz"
@@ -86,11 +86,16 @@ def forecaster():
     model.min_history_months = int(model_spec["min_history_years"])
     model.station_coords = dict(v8.STATION_COORDS)
     model.histories = {}
+    # 예측에는 최근 lookback_years 년의 같은 달만 쓰이므로 그보다 오래된 달은 메모리에 두지 않는다.
+    # 같은 달이 기준 연수에 못 미치는 관측소도 어차피 고를 수 없으니 뺀다(관측소 88곳 → 메모리 절약).
+    first_year = datetime.now(ZoneInfo(v8.TZ)).year - model.lookback_years - 1
+    table = table[table.date.dt.year >= first_year]
     for station_id, history in table.groupby("station_id", sort=True):
         if int(station_id) not in model.station_coords:
             continue
         months = v8._complete_months(history)
-        if months:
+        counts = np.bincount([row.month for row in months], minlength=13)[1:]
+        if months and counts.min() >= model.min_history_months:
             model.histories[int(station_id)] = (names.get(str(int(station_id)), str(int(station_id))), months)
     return model if model.histories else None
 

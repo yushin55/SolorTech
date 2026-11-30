@@ -2,6 +2,7 @@
 
 코드에 들어 있는 app/v8/observations.npz 를 새 관측소 자료로 바꿀 때 쓴다:
     python scripts/build_v8_weather.py <ZIP> app/v8/observations.npz
+    python scripts/build_v8_weather.py <폴더(ZIP 여러 개)> app/v8/observations.npz   # 33곳 + 63곳을 합칠 때
 빌드 중 데이터 레포에 관측소 ZIP이 있으면 data/v8/observations.npz 로 만들어 그것을 먼저 쓴다.
 
 데이터 레포 어딘가에 있는 '33개관측소…zip' (또는 v8/ 폴더의 관측소 일자료 CSV·ZIP)을
@@ -32,6 +33,15 @@ def sources(root):
     return zips + folders
 
 
+def fill_dry_days(frame):
+    """기상청 포털 일자료는 비가 오지 않은 날의 일강수량을 빈 칸으로 둔다(63개 관측소 자료 설명.txt).
+    원본 코드는 빈 칸을 결측으로 보고 그 달을 통째로 빼므로, 그 날의 다른 값이 있으면 0 mm로 채운다."""
+    frame = frame.copy()
+    observed = frame[["temperature_c", "ghi_kwh_m2", "sunshine_ratio"]].notna().all(axis=1)
+    frame.loc[observed & frame["rain_mm"].isna(), "rain_mm"] = 0.0
+    return frame
+
+
 def main(argv):
     if len(argv) not in (2, 3):
         raise SystemExit(__doc__)
@@ -41,6 +51,7 @@ def main(argv):
     import pandas as pd
     frame = pd.concat([v8._load_weather(path) for path in found], ignore_index=True)
     frame = frame.drop_duplicates(["station_id", "date"], keep="last")
+    frame = fill_dry_days(frame)
     target = argv[2] if len(argv) == 3 else team_v8.BUILT_FILE
     arrays = team_v8.write(frame, target)
     stations = len(set(arrays["station_id"].tolist()))
