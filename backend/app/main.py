@@ -563,6 +563,11 @@ def create_app(repository=None, seed=None):
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
 
+    @app.get("/api/law/status")
+    def law_status():
+        """등록해야 할 서버 IP와 법령 API 연결 상태."""
+        return lawapi.status()
+
     @app.get("/api/law/article")
     def law_article(law: str = Query(min_length=2, max_length=80), article: str = Query(min_length=2, max_length=20)):
         return lawapi.article(law, article)

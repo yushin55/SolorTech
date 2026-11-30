@@ -86,3 +86,28 @@ def article(law_name, article_no):
         while len(_cache) > 256:
             _cache.popitem(last=False)
     return dict(result)
+
+
+IP_ECHO_URL = "https://api.ipify.org"
+
+
+def status():
+    """Server's current outbound IP and whether the law API accepts it.
+
+    Render's free tier sends from shared /24 ranges that the law API form cannot
+    take, so the single address in use must be registered (and re-registered if
+    it changes after a redeploy). Article lookups fall back to links meanwhile.
+    """
+    result = {"configured": bool(os.getenv("LAW_API_OC", "").strip())}
+    try:
+        result["outbound_ip"] = httpx.get(IP_ECHO_URL, timeout=8).text.strip()
+    except httpx.HTTPError as error:
+        result["outbound_ip"] = None
+        result["ip_error"] = str(error)
+    probe = article("전기사업법", "제7조")
+    with _lock:
+        _cache.pop(("전기사업법", "제7조"), None)
+    result["law_api_ok"] = "text" in probe
+    if "error" in probe:
+        result["law_api_error"] = probe["error"]
+    return result
