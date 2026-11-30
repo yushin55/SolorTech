@@ -3,7 +3,8 @@
 # 실행해 가공 자료와 보정 모델만 이미지에 넣는다. 원본은 같은 단계에서 지워 레이어에도 남지 않는다.
 FROM python:3.11-slim
 WORKDIR /app
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# 스레드마다 malloc 영역을 따로 만들지 않게 2개로 제한해 무료 인스턴스 512MB 안에서 메모리가 계속 늘지 않게 한다.
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
 
 COPY backend/requirements.lock ./requirements.lock
 RUN pip install --no-cache-dir -r requirements.lock

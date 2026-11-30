@@ -1,6 +1,8 @@
 import base64
 import math
 import copy
+import ctypes
+import gc
 import csv
 import io
 import json
@@ -190,6 +192,19 @@ def measured_period_model(run, rows, mapping):
     return period_model_rows(run, sorted(years))
 
 
+def _release_memory():
+    """Hand freed analysis buffers back to the OS on a 512 MB instance.
+
+    glibc keeps freed blocks in per-thread arenas, so an instance's RSS ratchets
+    up run after run until Render stops it for exceeding its memory.
+    """
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):  # not glibc (macOS, Windows, musl)
+        pass
+
+
 def execute_run(repo, identifier, snapshot):
     try:
         from .engine import run_analysis
@@ -208,6 +223,8 @@ def execute_run(repo, identifier, snapshot):
             message = str(error) if isinstance(error, ValueError) else "분석 중 오류가 발생했습니다. 입력 조건과 서버 로그를 확인하세요."
             run.update(status="failed", error=message[:1500], updated_at=now(), completed_at=now())
             repo.put("runs", run)
+    finally:
+        _release_memory()
 
 
 def create_app(repository=None, seed=None):

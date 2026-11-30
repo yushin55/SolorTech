@@ -51,11 +51,14 @@ def _fetch(bounds):
         if href.startswith(prefix) and href.endswith(".parquet"):
             paths.append(href.removeprefix("s3://"))
     if not paths:
-        return []
+        return
     dataset = ds.dataset(paths, filesystem=_filesystem(), format="parquet")
-    table = dataset.to_table(filter=intersects, columns=["id", "geometry", "names", "sources", "subtype",
-                                                       "class", "num_floors", "height", "roof_shape", "is_underground"])
-    return table.to_pylist()
+    # Stream record batches: a dense city cell holds tens of thousands of
+    # buildings, and one table plus its Python rows did not fit in 512 MB.
+    for batch in dataset.to_batches(filter=intersects, batch_size=2_000, batch_readahead=1, fragment_readahead=1,
+                                    columns=["id", "geometry", "names", "sources", "subtype", "class",
+                                             "num_floors", "height", "roof_shape", "is_underground"]):
+        yield from batch.to_pylist()
 
 
 def _features(raw):

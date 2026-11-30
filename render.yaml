@@ -19,8 +19,9 @@ services:
         value: /etc/secrets/firebase-key.json
       - key: SEED_DEMO
         value: "true"
+      # 댐·정수장 이름 검색(OpenStreetMap Nominatim, 무료·1초 1건). 막히면 local로 되돌린다.
       - key: GEOCODING_PROVIDER
-        value: local
+        value: nominatim
       - key: WATER_PROVIDER
         value: overpass
       # 비공개 데이터 레포(소유자/레포). 읽기 토큰은 Render 대시보드 Secret Files에
