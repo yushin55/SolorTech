@@ -73,6 +73,33 @@ def _table(path):
     return table, names
 
 
+def _complete_months(table, first_year):
+    """관측소별 ``v8._complete_months`` 와 같은 결과(날이 하나도 빠지지 않은 달만)를 numpy로 한 번에 만든다.
+
+    원본은 관측소·달마다 pandas로 묶어 88곳에 10초 넘게 걸렸다(무료 서버에서는 그 몇 배).
+    """
+    table = table.dropna(subset=v8.WEATHER_COLS)
+    table = table[table.date.dt.year >= first_year].sort_values(["station_id", "date"])
+    stations = table.station_id.to_numpy()
+    dates = table.date.to_numpy("datetime64[D]")
+    month_index = dates.astype("datetime64[M]")
+    values = table[v8.WEATHER_COLS].to_numpy(float)
+    keys = stations.astype(np.int64) * 100000 + month_index.astype(np.int64)
+    starts = np.flatnonzero(np.r_[True, keys[1:] != keys[:-1]])
+    ends = np.r_[starts[1:], len(keys)]
+    result = {}
+    for start, end in zip(starts, ends):
+        month = month_index[start]
+        days = int(((month + 1).astype("datetime64[D]") - month.astype("datetime64[D]")).astype(int))
+        if end - start != days:
+            continue  # 날짜 중복은 빌드 때 없앴으므로 개수가 같으면 모든 날이 있다
+        year, number = int(str(month)[:4]), int(str(month)[5:7])
+        last = (month + 1).astype("datetime64[D]") - 1
+        result.setdefault(int(stations[start]), []).append(
+            v8._HistoricalMonth(year, number, last.astype(object), values[start:end].copy()))
+    return {station: tuple(months) for station, months in result.items()}
+
+
 @lru_cache(maxsize=1)
 def forecaster():
     """팀 ``PVForecaster`` 객체 (ZIP 대신 빌드 때 만든 작은 파일에서). 자료가 없으면 None."""
@@ -89,11 +116,9 @@ def forecaster():
     # 예측에는 최근 lookback_years 년의 같은 달만 쓰이므로 그보다 오래된 달은 메모리에 두지 않는다.
     # 같은 달이 기준 연수에 못 미치는 관측소도 어차피 고를 수 없으니 뺀다(관측소 88곳 → 메모리 절약).
     first_year = datetime.now(ZoneInfo(v8.TZ)).year - model.lookback_years - 1
-    table = table[table.date.dt.year >= first_year]
-    for station_id, history in table.groupby("station_id", sort=True):
+    for station_id, months in _complete_months(table, first_year).items():
         if int(station_id) not in model.station_coords:
             continue
-        months = v8._complete_months(history)
         counts = np.bincount([row.month for row in months], minlength=13)[1:]
         if months and counts.min() >= model.min_history_months:
             model.histories[int(station_id)] = (names.get(str(int(station_id)), str(int(station_id))), months)

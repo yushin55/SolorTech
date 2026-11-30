@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -61,9 +62,10 @@ def find(repo, kind, identifier):
 
 
 def project_summary(repo, project):
-    candidates = [item for item in repo.list("candidates") if item["project_id"] == project["id"]]
-    designs = [item for item in repo.list("designs") if item["project_id"] == project["id"]]
-    runs = [item for item in repo.list("runs") if item["project_id"] == project["id"]]
+    # 개수·최근 상태만 필요하므로 본문(시간별 결과 등)은 읽지 않는다.
+    candidates = repo.list_meta("candidates", project_id=project["id"])
+    designs = repo.list_meta("designs", project_id=project["id"])
+    runs = repo.list_meta("runs", project_id=project["id"])
     latest = max(runs, key=lambda item: item["created_at"], default=None)
     return {**project, "candidate_count": len(candidates), "design_count": len(designs), "run_count": len(runs),
             "last_run_at": latest["created_at"] if latest else None, "last_run_status": latest["status"] if latest else None,
@@ -132,23 +134,20 @@ def touch(repo, project_id):
 
 def delete_run(repo, identifier):
     for kind in ("validation_uploads", "validation_processed"):
-        for item in repo.list(kind):
-            if item["run_id"] == identifier:
-                repo.delete(kind, item["id"])
+        for item in repo.list_meta(kind, run_id=identifier):
+            repo.delete(kind, item["id"])
     repo.delete("runs", identifier)
 
 
 def delete_design(repo, identifier):
-    for run in repo.list("runs"):
-        if run["design_id"] == identifier:
-            delete_run(repo, run["id"])
+    for run in repo.list_meta("runs", design_id=identifier):
+        delete_run(repo, run["id"])
     repo.delete("designs", identifier)
 
 
 def delete_candidate(repo, identifier):
-    for design in repo.list("designs"):
-        if design["candidate_id"] == identifier:
-            delete_design(repo, design["id"])
+    for design in repo.list_meta("designs", candidate_id=identifier):
+        delete_design(repo, design["id"])
     repo.delete("candidates", identifier)
 
 
@@ -244,7 +243,7 @@ def create_app(repository=None, seed=None):
         # older than the request timeout are treated as abandoned.
         stale_after = int(os.getenv("STALE_RUN_SECONDS", "900")) if os.getenv("RUN_MODE", "").lower() == "sync" else 0
         cutoff = datetime.now(timezone.utc).timestamp() - stale_after
-        for run in repo.list("runs"):
+        for run in repo.list("runs", status="running"):
             started = run.get("updated_at") or run.get("created_at")
             try:
                 fresh = stale_after and started and datetime.fromisoformat(started).timestamp() > cutoff
@@ -263,6 +262,10 @@ def create_app(repository=None, seed=None):
             add_project(repo, {"name": "새 태양광 검토", "start": True,
                                "description": "지도에서 부지를 골라 설계 조건을 직접 입력하는 검토입니다."})
             repo.put("meta", {"id": "start_seeded", "created_at": now()})
+        # v8 관측소 자료(약 17MB)를 첫 분석 전에 미리 읽어 둔다. 실패해도 첫 분석 때 다시 읽는다.
+        if os.getenv("PRELOAD_V8", "true").lower() == "true":
+            from . import team_v8
+            threading.Thread(target=team_v8.forecaster, name="v8-preload", daemon=True).start()
         yield
         app.state.executor.shutdown(wait=True)
         energy_cache.configure(None)
@@ -544,9 +547,9 @@ def create_app(repository=None, seed=None):
             raise HTTPException(404, "엑셀 발전소 정보를 찾을 수 없습니다.")
         # A repeated click must not create another candidate or overwrite edits.
         with repo.lock:
-            existing = next((c for c in repo.list("candidates") if c["project_id"] == identifier and c.get("solartech_asset_id") == asset_id), None)
+            existing = next(iter(repo.list("candidates", project_id=identifier, solartech_asset_id=asset_id)), None)
             if existing:
-                existing_design = next((d for d in repo.list("designs") if d["candidate_id"] == existing["id"]), None)
+                existing_design = next(iter(repo.list("designs", candidate_id=existing["id"])), None)
                 return {"candidate": existing, "design": existing_design, "already_imported": True}
             candidate_input, design_input = solartech.review_inputs(asset, payload, registry["source_file"])
             try:
@@ -735,9 +738,8 @@ def create_app(repository=None, seed=None):
     def remove_project(identifier: str, request: Request):
         repo = request.app.state.repo
         find(repo, "projects", identifier)
-        for candidate in repo.list("candidates"):
-            if candidate["project_id"] == identifier:
-                delete_candidate(repo, candidate["id"])
+        for candidate in repo.list_meta("candidates", project_id=identifier):
+            delete_candidate(repo, candidate["id"])
         repo.delete("projects", identifier)
         return Response(status_code=204)
 
@@ -749,26 +751,23 @@ def create_app(repository=None, seed=None):
         project["name"] = original["name"][:114] + " · 복제"
         repo.put("projects", project)
         candidate_ids, design_ids = {}, {}
-        for candidate in repo.list("candidates"):
-            if candidate["project_id"] == identifier:
-                clone = record(input_only(candidate, CandidateCreate), project_id=project["id"], demo=candidate.get("demo", False))
-                candidate_ids[candidate["id"]] = clone["id"]
-                repo.put("candidates", clone)
-        for design in repo.list("designs"):
-            if design["project_id"] == identifier:
-                payload = input_only(design, DesignCreate)
-                payload["candidate_id"] = candidate_ids[design["candidate_id"]]
-                clone = record(payload, project_id=project["id"])
-                design_ids[design["id"]] = clone["id"]
-                repo.put("designs", clone)
-        for run in repo.list("runs"):
-            if run["project_id"] == identifier:
-                clone = copy.deepcopy(run)
-                clone.update(id=new_id(), project_id=project["id"], design_id=design_ids[run["design_id"]], source_run_id=run["id"], created_at=now(), updated_at=now())
-                # A copied immutable run retains the exact source snapshot for auditability.
-                if clone["status"] == "running":
-                    clone.update(status="failed", error="실행 중인 분석은 복제할 수 없습니다. 새 실행을 시작하세요.")
-                repo.put("runs", clone)
+        for candidate in repo.list("candidates", project_id=identifier):
+            clone = record(input_only(candidate, CandidateCreate), project_id=project["id"], demo=candidate.get("demo", False))
+            candidate_ids[candidate["id"]] = clone["id"]
+            repo.put("candidates", clone)
+        for design in repo.list("designs", project_id=identifier):
+            payload = input_only(design, DesignCreate)
+            payload["candidate_id"] = candidate_ids[design["candidate_id"]]
+            clone = record(payload, project_id=project["id"])
+            design_ids[design["id"]] = clone["id"]
+            repo.put("designs", clone)
+        for run in repo.list("runs", project_id=identifier):
+            clone = copy.deepcopy(run)
+            clone.update(id=new_id(), project_id=project["id"], design_id=design_ids[run["design_id"]], source_run_id=run["id"], created_at=now(), updated_at=now())
+            # A copied immutable run retains the exact source snapshot for auditability.
+            if clone["status"] == "running":
+                clone.update(status="failed", error="실행 중인 분석은 복제할 수 없습니다. 새 실행을 시작하세요.")
+            repo.put("runs", clone)
         return project_summary(repo, project)
 
     @app.get("/api/projects/{identifier}/workspace")
@@ -776,9 +775,7 @@ def create_app(repository=None, seed=None):
         repo = request.app.state.repo
         project = find(repo, "projects", identifier)
         runs = []
-        for run in repo.list("runs"):
-            if run["project_id"] != identifier:
-                continue
+        for run in repo.list("runs", project_id=identifier):
             summary = dict(run)
             if summary.get("result"):
                 summary["result"] = {key: value for key, value in summary["result"].items() if key != "hourly"}
@@ -787,8 +784,8 @@ def create_app(repository=None, seed=None):
                                                    if key != "modules"}
             runs.append(summary)
         return {"project": project_summary(repo, project),
-                "candidates": [readable("candidates", item) for item in repo.list("candidates") if item["project_id"] == identifier],
-                "designs": [with_defaults(readable("designs", item)) for item in repo.list("designs") if item["project_id"] == identifier], "runs": runs}
+                "candidates": [readable("candidates", item) for item in repo.list("candidates", project_id=identifier)],
+                "designs": [with_defaults(readable("designs", item)) for item in repo.list("designs", project_id=identifier)], "runs": runs}
 
     @app.post("/api/projects/{identifier}/candidates", status_code=201)
     def create_candidate(identifier: str, payload: CandidateCreate, request: Request):
@@ -898,7 +895,7 @@ def create_app(repository=None, seed=None):
                 raise HTTPException(409, f"기상자료를 준비하는 중입니다({status['ready_years']}/{status['total_years']}년). "
                                          "새 후보지는 Open-Meteo 무료 요청 한도 때문에 몇 분 걸릴 수 있습니다. 잠시 후 다시 분석하세요.")
         if not sync:
-            running = [item for item in repo.list("runs") if item["status"] == "running"]
+            running = repo.list_meta("runs", status="running")
             if len(running) >= 8:
                 raise HTTPException(429, "분석 대기열이 가득 찼습니다. 잠시 후 다시 실행하세요.")
         snapshot = copy.deepcopy({"project": project, "candidate": candidate, "design": design,
@@ -1007,7 +1004,7 @@ def create_app(repository=None, seed=None):
         repo = request.app.state.repo
         find(repo, "projects", identifier)
         return [{key: value for key, value in item.items() if key != "processed"}
-                for item in repo.list("validation_processed") if item["project_id"] == identifier]
+                for item in repo.list("validation_processed", project_id=identifier)]
 
     return app
 
