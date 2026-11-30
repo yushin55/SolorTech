@@ -3601,19 +3601,19 @@ strong.negative {
 }
 
 /* Map workspace: controls, analysis summary, and a full-height map. */
-.app:has(.climate-map) { grid-template-columns: 72px minmax(0, 1fr); height: 100dvh; overflow: hidden; }
-.app:has(.climate-map) .sidebar { padding: 16px 7px; gap: 16px; }
-.app:has(.climate-map) .brand { width: 42px; height: 42px; overflow: hidden; padding: 0; margin: 0 auto; }
-.app:has(.climate-map) .brand img { width: 206px; max-width: none; height: 42px; object-fit: cover; object-position: left; }
-.app:has(.climate-map) .brand small, .app:has(.climate-map) .sidebar-foot { display: none; }
-.app:has(.climate-map) .nav-group { padding: 8px 0; }
-.app:has(.climate-map) .nav button { display: flex; flex-direction: column; gap: 5px; padding: 10px 2px; text-align: center; border-radius: 8px; }
-.app:has(.climate-map) .nav-label { font-size: 10px; line-height: 1.4; max-width: 58px; }
-.app:has(.climate-map) .nav button svg { width: 21px; height: 21px; }
-.app:has(.climate-map) .main { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: white; }
-.app:has(.climate-map) .topbar { flex: 0 0 64px; height: 64px; padding: 10px 20px; margin: 0; z-index: 850; background: white; }
-.app:has(.climate-map) .topbar .btn { min-height: 34px; }
-.app:has(.climate-map) .page-header, .app:has(.climate-map) .footer { display: none; }
+.app.climate-layout { grid-template-columns: 72px minmax(0, 1fr); height: 100dvh; overflow: hidden; }
+.app.climate-layout .sidebar { padding: 16px 7px; gap: 16px; }
+.app.climate-layout .brand { width: 42px; height: 42px; overflow: hidden; padding: 0; margin: 0 auto; }
+.app.climate-layout .brand img { width: 206px; max-width: none; height: 42px; object-fit: cover; object-position: left; }
+.app.climate-layout .brand small, .app.climate-layout .sidebar-foot { display: none; }
+.app.climate-layout .nav-group { padding: 8px 0; }
+.app.climate-layout .nav button { display: flex; flex-direction: column; gap: 5px; padding: 10px 2px; text-align: center; border-radius: 8px; }
+.app.climate-layout .nav-label { font-size: 10px; line-height: 1.4; max-width: 58px; }
+.app.climate-layout .nav button svg { width: 21px; height: 21px; }
+.app.climate-layout .main { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: white; }
+.app.climate-layout .topbar { flex: 0 0 64px; height: 64px; padding: 10px 20px; margin: 0; z-index: 850; background: white; }
+.app.climate-layout .topbar .btn { min-height: 34px; }
+.app.climate-layout .page-header, .app.climate-layout .footer { display: none; }
 .map-workspace { display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 0; }
 .map-workspace > .stepper { order: 2; flex: 0 0 48px; min-height: 48px; margin: 0; padding: 6px 22px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: white; }
 .map-workspace > .stepper li button { padding: 0; display: flex; flex-direction: row; justify-content: center; gap: 7px; }
@@ -3758,25 +3758,25 @@ strong.negative {
   .climate-map > .map-toolbar, .climate-map > .map-feature-status { left: 248px; }
   .climate-map .map-toolbar-actions { display: none; }
   .climate-map .map-search { max-width: 290px; }
-  .app:has(.climate-map) .topbar-meta { display: none; }
+  .app.climate-layout .topbar-meta { display: none; }
 }
 @media (max-width: 760px) {
-  .app:has(.climate-map) { display: block; height: auto; min-height: 100dvh; overflow: visible; }
-  .app:has(.climate-map) .sidebar { height: 52px; position: relative; display: flex; flex-direction: row; padding: 7px 12px; align-items: center; overflow: hidden; border-bottom: 1px solid var(--line); }
-  .app:has(.climate-map) .brand { flex: 0 0 36px; height: 36px; margin: 0; }
-  .app:has(.climate-map) .brand img { height: 36px; width: 180px; }
-  .app:has(.climate-map) .nav { flex: 1; display: flex; overflow-x: auto; height: 40px; }
-  .app:has(.climate-map) .nav-group { display: flex; flex: 0 0 auto; padding: 0; border: 0; }
-  .app:has(.climate-map) .nav button { flex-direction: row; gap: 5px; padding: 6px 10px; white-space: nowrap; }
-  .app:has(.climate-map) .nav button svg { width: 14px; height: 14px; }
-  .app:has(.climate-map) .nav-label { max-width: none; font-size: 10px; }
-  .app:has(.climate-map) .main { height: auto; overflow: visible; }
-  .app:has(.climate-map) .topbar { padding: 7px 12px; height: 50px; flex-basis: 50px; flex-wrap: nowrap; gap: 6px; z-index: 750; }
-  .app:has(.climate-map) .project-switch { flex: 1; min-width: 0; }
-  .app:has(.climate-map) .project-switch > span, .app:has(.climate-map) .topbar-meta { display: none; }
-  .app:has(.climate-map) .project-switch select { min-width: 0; width: 100%; font-size: 10px; min-height: 30px; }
-  .app:has(.climate-map) .topbar .btn { min-height: 30px; padding: 0 7px; font-size: 10px; }
-  .app:has(.climate-map) .topbar .dropdown { display: none; }
+  .app.climate-layout { display: block; height: auto; min-height: 100dvh; overflow: visible; }
+  .app.climate-layout .sidebar { height: 52px; position: relative; display: flex; flex-direction: row; padding: 7px 12px; align-items: center; overflow: hidden; border-bottom: 1px solid var(--line); }
+  .app.climate-layout .brand { flex: 0 0 36px; height: 36px; margin: 0; }
+  .app.climate-layout .brand img { height: 36px; width: 180px; }
+  .app.climate-layout .nav { flex: 1; display: flex; overflow-x: auto; height: 40px; }
+  .app.climate-layout .nav-group { display: flex; flex: 0 0 auto; padding: 0; border: 0; }
+  .app.climate-layout .nav button { flex-direction: row; gap: 5px; padding: 6px 10px; white-space: nowrap; }
+  .app.climate-layout .nav button svg { width: 14px; height: 14px; }
+  .app.climate-layout .nav-label { max-width: none; font-size: 10px; }
+  .app.climate-layout .main { height: auto; overflow: visible; }
+  .app.climate-layout .topbar { padding: 7px 12px; height: 50px; flex-basis: 50px; flex-wrap: nowrap; gap: 6px; z-index: 750; }
+  .app.climate-layout .project-switch { flex: 1; min-width: 0; }
+  .app.climate-layout .project-switch > span, .app.climate-layout .topbar-meta { display: none; }
+  .app.climate-layout .project-switch select { min-width: 0; width: 100%; font-size: 10px; min-height: 30px; }
+  .app.climate-layout .topbar .btn { min-height: 30px; padding: 0 7px; font-size: 10px; }
+  .app.climate-layout .topbar .dropdown { display: none; }
   .map-workspace > .stepper { order: 2; flex-basis: 42px; min-height: 42px; padding: 6px; position: sticky; bottom: 0; z-index: 800; }
   .map-workspace > .stepper .label { display: none; }
   .climate-site-step { display: flex; flex-direction: column; height: auto; gap: 0; }

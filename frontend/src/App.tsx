@@ -995,7 +995,9 @@ export default function App() {
     : null;
   const showRun = page === "report";
   return (
-    <div className={"app" + (guideOpen ? " guide-open" : "")}>
+    // The map-first layout (icon sidebar, no page header) is chosen by page, not by the map
+    // being on screen, so it does not flash the old wide layout while the workspace loads.
+    <div className={"app" + (guideOpen ? " guide-open" : "") + (page === "review" && step === 1 ? " climate-layout" : "")}>
       <aside className="sidebar">
         <a
           className="brand"

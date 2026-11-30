@@ -679,3 +679,10 @@ describe("team v8 energy in step ③", () => {
     expect(screen.getByText(/과거 관측소 기상으로 시뮬레이션한 신규 후보지의 12개월 예상 발전량 범위: 보수적 114 MWh ~ 낙관적 131 MWh/)).toBeTruthy();
   });
 });
+
+it("uses the map-first layout while the workspace is still loading", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+  const { container } = render(<App />);
+  expect(await screen.findByText("작업 공간을 불러오고 있습니다")).toBeTruthy();
+  expect(container.querySelector(".app")!.classList.contains("climate-layout")).toBe(true);
+});
