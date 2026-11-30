@@ -22,6 +22,8 @@ from pyproj import Geod
 from shapely.geometry import LineString, MultiPolygon, Polygon, mapping
 from shapely.ops import linemerge, polygonize, unary_union
 
+from . import memory
+
 # Public Overpass instances; both are asked at once and the first answer wins,
 # because the main instance is often slow under load.
 OVERPASS_URLS = (
@@ -43,8 +45,12 @@ KIND_LABELS = {"reservoir": "저수지", "lake": "호수", "pond": "연못", "ba
 
 _geod = Geod(ellps="WGS84")
 _cache = OrderedDict()
+# Cells also live on disk/Firestore; a dense city cell is several MB in Python
+# objects, so 128 of them alone could fill the 512 MB free instance.
+MEMORY_CELLS = 16
 _lock = threading.Lock()
 _last_request_at = None
+memory.on_pressure(_cache.clear)
 
 
 def _validate_bbox(west, south, east, north, max_width=MAX_WIDTH, max_height=MAX_HEIGHT):
@@ -351,7 +357,7 @@ def _rows_for(key, prefix="", query=_query, parse=_parse, subject="수면"):
             raise ConnectionError(f"{subject} 자료 서버(OpenStreetMap)가 응답하지 않습니다. 공용 서버가 혼잡할 수 있으니 잠시 후 다시 시도하세요.") from error
         _write_disk(key, rows, prefix)
     _cache[cache_key] = (time.monotonic() + CACHE_TTL, rows)
-    while len(_cache) > 128:
+    while len(_cache) > MEMORY_CELLS:
         _cache.popitem(last=False)
     return rows
 

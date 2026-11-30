@@ -52,7 +52,7 @@ def _position(latitude, longitude, _hour):
     return _row(payload["list"])
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=8)  # a province boundary is several MB
 def _boundaries(path, _day):
     response = httpx.get(f"{BASE_URL}/ips/data/chart/{path}", timeout=6, follow_redirects=False)
     response.raise_for_status()
@@ -235,3 +235,16 @@ def at(latitude, longitude):
         if city:
             result["generation"] = {**result["generation"], "rank_area": city}
     return result
+
+
+def _register():
+    from . import memory
+
+    def clear():
+        for cached in (_position, _boundaries, _potential, _district_potential, _generation, _generation_mix):
+            cached.cache_clear()
+
+    memory.on_pressure(clear)
+
+
+_register()

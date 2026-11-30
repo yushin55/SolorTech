@@ -13,7 +13,8 @@ import os
 import re
 
 logger = logging.getLogger(__name__)
-LIMIT_MB = int(os.getenv("MEMORY_GUARD_MB", "400"))
+LIMIT_MB = int(os.getenv("MEMORY_GUARD_MB", "400"))  # above this, free memory and drop caches first
+MARGIN_MB = int(os.getenv("MEMORY_REFUSE_MARGIN_MB", "60"))  # refuse only if still this far above
 WARN_MB = int(os.getenv("MEMORY_WARN_MB", "320"))
 HEAVY = re.compile(r"^/api/(roofprints|map-features|water-bodies|siting/review|solar-potential|solar-estimate"
                    r"|regulations/check|capacity-preview|designs/[^/]+/runs|candidates/[^/]+/weather)(/|$)")
@@ -39,14 +40,43 @@ def release():
         pass
 
 
+_cleaners = []
+
+
+def on_pressure(clear):
+    """Register a cache-clearing function to run when memory is short.
+
+    In-memory caches (map cells, region boundaries, energy results) only save
+    a re-read from disk or Firestore; dropping them is always safe.
+    """
+    _cleaners.append(clear)
+    return clear
+
+
 def has_headroom(limit_mb=None):
+    """True when a heavy task may start.
+
+    Over ``limit`` the process frees memory and then drops its caches; it
+    refuses only if it is still more than ``MARGIN_MB`` above, so a high
+    resting level alone never blocks every request.
+    """
     limit = LIMIT_MB if limit_mb is None else limit_mb
     current = rss_mb()
     if current is None or current < limit:
         return True
     release()
     current = rss_mb()
-    return current is None or current < limit
+    if current is None or current < limit:
+        return True
+    for clear in _cleaners:
+        try:
+            clear()
+        except Exception:  # noqa: BLE001 - a broken cleaner must not block the request
+            logger.exception("memory cleaner failed")
+    release()
+    current = rss_mb()
+    logger.warning("memory pressure: caches cleared, now %.0f MB (limit %d MB)", current or 0, limit)
+    return current is None or current < limit + MARGIN_MB
 
 
 def is_heavy(path):

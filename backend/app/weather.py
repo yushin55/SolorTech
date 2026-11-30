@@ -22,7 +22,7 @@ from pathlib import Path
 import httpx
 import pandas as pd
 
-from . import objectstore
+from . import memory, objectstore
 from .engine.common import TIMEZONE
 
 CACHE_DIR = Path(os.getenv("WEATHER_CACHE_DIR", Path(__file__).resolve().parents[1] / "data" / "weather-cache"))
@@ -41,6 +41,7 @@ _lock = threading.Lock()
 # about a second, so keep the last two sites in memory.
 _frames = OrderedDict()
 _FRAMES_SIZE = 2
+memory.on_pressure(_frames.clear)
 
 
 def grid_point(latitude, longitude):
