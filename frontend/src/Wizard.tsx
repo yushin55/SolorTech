@@ -85,6 +85,7 @@ export default function Wizard(p: WizardProps) {
     n === 1 ? !!p.candidate : n === 2 ? !!result && !p.dirty : !!result && !p.stale && n < p.step;
   const info = WIZARD_STEPS[p.step - 1];
   const analysisStep = p.step >= 3;
+  const [lockedHint, setLockedHint] = useState("");
 
   async function next() {
     // Save and (re)run when conditions changed or nothing is computed yet.
@@ -103,9 +104,15 @@ export default function Wizard(p: WizardProps) {
           return (
             <li key={s.no} className={state}>
               <button
-                disabled={state === "locked"}
+                aria-disabled={state === "locked"}
                 aria-current={s.no === p.step ? "step" : undefined}
-                onClick={() => p.setStep(s.no)}
+                onClick={() => {
+                  if (state !== "locked") {
+                    setLockedHint("");
+                    p.setStep(s.no);
+                  } else setLockedHint(!p.candidate || !p.design ? "먼저 지도에서 부지를 골라 주세요. ②~⑥은 후보지를 고른 뒤 열립니다."
+                    : "② 설계 조건에서 분석을 먼저 실행해 주세요.");
+                }}
                 title={state === "locked" ? "앞 단계를 먼저 마치세요" : s.label}
               >
                 <span className="dot">{state === "done" ? <Check size={16} strokeWidth={3} /> : s.no}</span>
@@ -115,6 +122,9 @@ export default function Wizard(p: WizardProps) {
           );
         })}
       </ol>
+      {lockedHint && !(p.candidate && p.design && lockedHint.startsWith("먼저")) && (
+        <p className="stepper-hint" role="status">{lockedHint}</p>
+      )}
 
       <section className="wizard-head">
         <h2>{info.title}</h2>
@@ -266,6 +276,7 @@ function SiteStep(p: WizardProps & { mappedSite: MapSelection; onPickMappedSite:
             }}
           >
             {!p.workspace.candidates.length && <option value="">아직 없음</option>}
+            {!!p.workspace.candidates.length && !p.candidate && <option value="" disabled>지도에서 고르거나 목록에서 선택</option>}
             {p.workspace.candidates.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -499,6 +510,7 @@ function DesignStep(p: WizardProps) {
   const designs = p.workspace.designs.filter((d) => d.candidate_id === p.candidate?.id);
   return (
     <div className="design-step">
+      <p className="design-default-hint">기본값으로 채워져 있어요. 현장에 맞게 수정한 뒤 분석하세요.</p>
       <div className="design-bar">
         <label className="field">
           <span>설계 대안</span>

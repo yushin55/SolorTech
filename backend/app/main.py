@@ -245,6 +245,11 @@ def create_app(repository=None, seed=None):
         if do_seed and not repo.get("meta", "kwater_seeded"):
             add_project(repo, {"name": "K-water 실적 기반 태양광 검토", "description": "OSM 수면 경계(예당저수지·탑정호)와 아산정수장 운영실적 재현 검토. 기상은 ERA5 재분석 관측 이력입니다.", "demo": True})
             repo.put("meta", {"id": "kwater_seeded", "created_at": now()})
+        # 멘토 피드백(11/17): 첫 화면은 K-water 예시가 아니라 빈 검토에서 시작한다.
+        if do_seed and not repo.get("meta", "start_seeded"):
+            add_project(repo, {"name": "새 태양광 검토", "start": True,
+                               "description": "지도에서 부지를 골라 설계 조건을 직접 입력하는 검토입니다."})
+            repo.put("meta", {"id": "start_seeded", "created_at": now()})
         yield
         app.state.executor.shutdown(wait=True)
         energy_cache.configure(None)

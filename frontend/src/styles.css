@@ -3881,3 +3881,8 @@ strong.negative {
 .law-text { flex-basis: 100%; white-space: pre-wrap; font-size: 10px; line-height: 1.6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 5px; padding: 6px; max-height: 220px; overflow: auto; margin: 4px 0; font-family: inherit; }
 .climate-siting { padding: 18px 16px; }
 .climate-siting .siting-review { border-bottom: 0; }
+
+/* 잠긴 단계는 눌러도 이동하지 않고 안내만 보여 준다 */
+.stepper li.locked button { cursor: not-allowed; opacity: .55; }
+.stepper-hint { margin: 6px 16px 0; padding: 8px 12px; border-radius: 8px; background: #eef6fc; color: #0b5c8e; font-size: 12px; }
+.design-default-hint { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: #f3f8f4; color: #2f6b3f; font-size: 12px; }

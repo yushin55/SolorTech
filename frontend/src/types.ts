@@ -123,6 +123,7 @@ export type Project = {
   name: string;
   description: string;
   demo: boolean;
+  start?: boolean;
   candidate_count?: number;
   design_count?: number;
   last_analysis_at?: string;

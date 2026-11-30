@@ -3,8 +3,11 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+// v2: 첫 방문은 빈 "새 태양광 검토"에서 시작한다(이전 선택은 한 번 초기화).
+const PROJECT_KEY = "solar-project-v2";
 import type { ReactNode } from "react";
 import {
   ChartLine,
@@ -289,7 +292,7 @@ export default function App() {
     [workspace, setWorkspace] = useState<Workspace | null>(null),
     [catalog, setCatalog] = useState<Catalog | null>(null),
     [projectId, setProjectId] = useState(
-      localStorage.getItem("solar-project") || "",
+      localStorage.getItem(PROJECT_KEY) || "",
     ),
     [candidateId, setCandidateId] = useState(""),
     [designId, setDesignId] = useState(""),
@@ -356,14 +359,19 @@ export default function App() {
     setProjects(p);
     return p;
   }, []);
+  // 첫 화면은 빈 지도에서 사용자가 부지를 직접 고르게 한다(멘토 피드백 11/17):
+  // 처음 불러올 때는 후보지·설계를 미리 고르지 않고, 이후 갱신에서는 기존 선택을 유지한다.
+  const firstWorkspace = useRef(true);
   const refreshWorkspace = useCallback(async (id: string) => {
     const w = await api<Workspace>(`/projects/${id}/workspace`);
     setWorkspace(w);
+    const fresh = firstWorkspace.current;
+    firstWorkspace.current = false;
     setCandidateId((old) =>
-      w.candidates.some((c) => c.id === old) ? old : w.candidates[0]?.id || "",
+      w.candidates.some((c) => c.id === old) ? old : fresh ? "" : w.candidates[0]?.id || "",
     );
     setDesignId((old) =>
-      w.designs.some((d) => d.id === old) ? old : w.designs[0]?.id || "",
+      w.designs.some((d) => d.id === old) ? old : fresh ? "" : w.designs[0]?.id || "",
     );
     return w;
   }, []);
@@ -377,14 +385,14 @@ export default function App() {
         setCatalog(c);
         setHealth(h);
         if (p.length)
-          setProjectId((old) => (p.some((v) => v.id === old) ? old : p[0].id));
+          setProjectId((old) => (p.some((v) => v.id === old) ? old : (p.find((v) => v.start) ?? p[0]).id));
       })
       .catch(handleError)
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => {
     if (!projectId) return;
-    localStorage.setItem("solar-project", projectId);
+    localStorage.setItem(PROJECT_KEY, projectId);
     setHistoryId("");
     setActiveRun(null);
     setLoading(true);
@@ -1041,7 +1049,7 @@ export default function App() {
             >
               {projects.map((p) => (
                 <option value={p.id} key={p.id}>
-                  {p.name}
+                  {p.demo ? `${p.name} (예시)` : p.name}
                 </option>
               ))}
               {!projects.length && <option value="">프로젝트 없음</option>}

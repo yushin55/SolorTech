@@ -211,7 +211,8 @@ export default function MapView({
   const [plantError, setPlantError] = useState("");
   const [assets, setAssets] = useState<MapFacility[]>([]);
   const [activeFacility, setActiveFacility] = useState<MapFacility | null>(null);
-  const [facilityHidden, setFacilityHidden] = useState<string[]>([]);
+  // K-water 운영시설 아이콘은 기본으로 끈다(멘토 피드백: 첫 화면에 기존 K-water 자료를 띄우지 않음).
+  const [facilityHidden, setFacilityHidden] = useState<string[]>(climateMode ? ["kwater"] : []);
   const [overlayOpacity, setOverlayOpacity] = useState(35);
   const [siteTab, setSiteTab] = useState<SiteTab>("overview");
   const [showSavedDetails, setShowSavedDetails] = useState(true);

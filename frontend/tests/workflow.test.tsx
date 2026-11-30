@@ -517,7 +517,10 @@ const goStep = (user: ReturnType<typeof userEvent.setup>, label: RegExp) =>
   user.click(within(stepper()).getByRole("button", { name: label }));
 /** Step 1 → 2 → save and analyse; lands on step 3. */
 async function analyseFromStart(user: ReturnType<typeof userEvent.setup>, expected = 1) {
-  await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  // 첫 화면은 후보지가 선택되지 않은 상태로 시작한다 → 저장된 후보지를 직접 고른다.
+  const saved = await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  expect((saved as HTMLSelectElement).value).toBe("");
+  await user.selectOptions(saved, within(saved).getAllByRole("option").find((o) => (o as HTMLOptionElement).value)!);
   await user.click(screen.getByRole("button", { name: /^다음/ }));
   await screen.findByRole("heading", { name: /2단계/ });
   await user.click(screen.getByRole("button", { name: /저장하고 분석/ }));
@@ -626,4 +629,13 @@ describe("angle comparison estimate", () => {
     expect(estimateAngle(rows, 30, 180)!.annual_kwh).toBeCloseTo(1100);
     expect(estimateAngle(rows, 40, 180)).toBeNull();
   });
+});
+it("starts without a preselected site and explains locked steps", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  const saved = await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  expect((saved as HTMLSelectElement).value).toBe("");
+  await user.click(screen.getByRole("button", { name: /발전량 예측/ }));
+  expect(await screen.findByRole("status")).toHaveProperty("textContent", expect.stringContaining("먼저 지도에서 부지를 골라 주세요"));
+  expect(screen.queryByRole("heading", { name: /2단계/ })).toBeNull();
 });
