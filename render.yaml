@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: soomyeon-api
+    name: SolarTech-api
     runtime: docker
     plan: free
     region: singapore
