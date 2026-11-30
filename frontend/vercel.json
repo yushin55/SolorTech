@@ -1,5 +1,7 @@
 {
+  "regions": ["icn1"],
   "rewrites": [
+    { "source": "/api/vworld-relay", "destination": "/api/vworld-relay" },
     { "source": "/api/:path*", "destination": "https://soomyeon-api.onrender.com/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]

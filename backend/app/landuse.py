@@ -24,6 +24,8 @@ GENERIC = {"용도지구", "용도구역", "용도지역", "기타용도지역�
            "구역", "개발구역", "사업구역", "사업지역"}
 # 도시·군계획시설 도로(광로·대로·중로·소로 n류)는 시설 이름으로 온다 → K50 규칙.
 ROAD = re.compile(r"^(광로|대로|중로|소로)\s*\d")
+# 용도지역지구코드: UQS=교통시설(도로·철도…), UQT=공간시설(광장·공원…) — 도시·군계획시설 → K50
+FACILITY_CODES = ("UQS", "UQT")
 # PDF 항목 → 입지 판정 항목 번호
 ITEM_OF = {"2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "10": 10, "10-B": 10, "11": 11, "부록 A": 7, "부록 D": 2}
 MILITARY = ("군사", "비행안전", "대공방어")
@@ -65,12 +67,12 @@ def rules():
     return keywords, hidden, spec["source"]
 
 
-def match(name):
+def match(name, code=None):
     """The 매칭표 rule for one zone name, or None (→ CHECK, rule 5)."""
     plain = _plain(name)
     keywords, _, _ = rules()
     found = next((rule for rule in keywords if rule["match"] and rule["match"] in plain), None)
-    if found is None and ROAD.match(name or ""):
+    if found is None and (ROAD.match(name or "") or str(code or "").startswith(FACILITY_CODES)):
         found = next(rule for rule in keywords if rule["code"] == "K50")
     return found
 
@@ -81,7 +83,7 @@ def judge_row(row):
     if not name:
         return None
     _, hidden, _ = rules()
-    rule = match(name)
+    rule = match(name, row.get("prposAreaDstrcCode"))
     if rule is None and _plain(name) in hidden:
         return None
     contact = str(row.get("cnflcAt") or "").strip()

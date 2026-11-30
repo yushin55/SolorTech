@@ -57,7 +57,7 @@ def test_vworld_parcel_and_land_use_parsing(monkeypatch):
             south, west = map(float, params["bbox"].split(",")[:2])
             assert 36 < south < 37 and 126 < west < 128  # 위도,경도 순서
             body = {"type": "FeatureCollection", "features": [
-                {"type": "Feature", "geometry": mapping(cell), "properties": {"PNU": "4420010100100010000", "JIBUN": "1 임"}}]}
+                {"type": "Feature", "geometry": mapping(cell), "properties": {"pnu": "4420010100100010000", "lnm_lndcgr_smbol": "1임"}}]}
         else:
             assert params["pnu"] == "4420010100100010000" and params["format"] == "json"
             body = {"landUses": {"field": [row("보전관리지역"), row("준보전산지")], "totalCount": "2"}}
@@ -141,3 +141,27 @@ def test_appendix_links_open_the_law_page():
     assert lawapi._table(payload, "0001", "02") == ("[별표 1의2] 개발행위허가기준", "1. 분야별 검토사항",
                                                     "https://www.law.go.kr/LSW/flDownload.do?flSeq=1")
     assert lawapi._table(payload, "0003", "00") is None
+
+
+def test_requests_go_through_the_seoul_relay_when_configured(monkeypatch):
+    monkeypatch.setenv("VWORLD_API_KEY", "k")
+    monkeypatch.setenv("VWORLD_RELAY_URL", "https://solartech-gold.vercel.app/api/vworld-relay")
+    monkeypatch.setenv("VWORLD_RELAY_SECRET", "s")
+    vworld._cache.clear()
+    seen = {}
+
+    def fake_get(url, params, timeout, headers):
+        seen.update(url=url, params=params, headers=headers)
+        return httpx.Response(403, text="forbidden", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(vworld.httpx, "get", fake_get)
+    with pytest.raises(vworld.VWorldError, match="중계\\(Vercel\\) 응답 403"):
+        vworld.land_use("1114010300100310000")
+    assert seen["url"].endswith("/api/vworld-relay") and seen["headers"] == {"x-relay-secret": "s"}
+    assert seen["params"]["path"] == "/ned/data/getLandUseAttr" and seen["params"]["key"] == "k"
+
+
+def test_category_from_jibun_without_space():
+    parcel = vworld._parcel({"type": "Feature", "geometry": None,
+                             "properties": {"pnu": "1114010300100310000", "jibun": "31대", "addr": "서울특별시 중구 태평로1가 31"}})
+    assert parcel["category"] == "대" and parcel["address"].endswith("31") and parcel["is_mountain"] is False

@@ -11,6 +11,7 @@
 
 import logging
 import os
+import re
 import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -46,13 +47,34 @@ def _auth():
             "domain": os.getenv("VWORLD_DOMAIN", "https://solartech-gold.vercel.app").strip()}
 
 
+def _relay():
+    """(url, secret) of the Seoul-region relay on Vercel, or None to call VWorld directly.
+
+    VWorld refuses servers outside Korea; Render runs in Singapore, so in production the
+    calls go through frontend/api/vworld-relay.js (Vercel icn1) with a shared secret.
+    """
+    url = os.getenv("VWORLD_RELAY_URL", "").strip()
+    secret = os.getenv("VWORLD_RELAY_SECRET", "").strip()
+    return (url, secret) if url and secret else None
+
+
 def _get(url, params):
     auth = _auth()
+    relay = _relay()
     try:
-        response = httpx.get(url, params={**params, **auth}, timeout=TIMEOUT,
-                             headers={"Referer": auth["domain"]})
+        if relay:
+            response = httpx.get(relay[0], params={"path": url.removeprefix(BASE), **params, **auth}, timeout=TIMEOUT + 2,
+                                 headers={"x-relay-secret": relay[1]})
+        else:
+            response = httpx.get(url, params={**params, **auth}, timeout=TIMEOUT, headers={"Referer": auth["domain"]})
         response.raise_for_status()
         payload = response.json()
+    except httpx.HTTPStatusError as error:
+        code = error.response.status_code
+        snippet = error.response.text[:120].replace("\n", " ")
+        where = "중계(Vercel)" if relay else "VWorld"
+        hint = " 해외 서버 접속 제한일 수 있어 VWORLD_RELAY_URL·VWORLD_RELAY_SECRET 설정이 필요합니다." if not relay else ""
+        raise VWorldError(f"{where} 응답 {code}: {snippet}.{hint}") from error
     except httpx.HTTPError as error:
         raise VWorldError(f"VWorld 연결 실패({type(error).__name__}). 해외 서버 접속 제한이나 점검일 수 있습니다.") from error
     except ValueError as error:
@@ -84,13 +106,15 @@ def _parcel(feature):
     pnu = str(props.get("pnu") or "").strip()
     if len(pnu) != 19:
         return None
-    jibun = props.get("jibun") or props.get("jibun_nm") or ""
-    category = jibun.split()[-1] if isinstance(jibun, str) and " " in jibun else props.get("lndcgr_code_nm") or None
+    # 2D 데이터 API는 jibun, 국가중점 WFS는 lnm_lndcgr_smbol — 둘 다 "31대"처럼 지번 뒤에 지목이 붙어 온다.
+    jibun = props.get("jibun") or props.get("lnm_lndcgr_smbol") or props.get("jibun_nm") or ""
+    found = re.search(r"([가-힣]+)\s*$", jibun) if isinstance(jibun, str) else None
+    category = found[1] if found else props.get("lndcgr_code_nm") or None
     try:
         geometry = shape(feature["geometry"]) if feature.get("geometry") else None
     except (TypeError, ValueError, KeyError):
         geometry = None
-    return {"pnu": pnu, "jibun": jibun or None, "category": category,
+    return {"pnu": pnu, "jibun": jibun or None, "category": category, "is_mountain": pnu[10] == "2",
             "address": props.get("addr") or props.get("ldcode_nm") or None, "geometry": geometry}
 
 
@@ -170,7 +194,7 @@ def public(parcel):
 
 def status():
     """Whether the key works from this server (VWorld may refuse overseas servers)."""
-    result = {"configured": configured(), "domain": _auth()["domain"]}
+    result = {"configured": configured(), "domain": _auth()["domain"], "relay": bool(_relay())}
     if not result["configured"]:
         return {**result, "ok": False, "error": "VWORLD_API_KEY 미설정"}
     try:
