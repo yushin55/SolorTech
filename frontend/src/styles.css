@@ -3886,3 +3886,10 @@ strong.negative {
 .stepper li.locked button { cursor: not-allowed; opacity: .55; }
 .stepper-hint { margin: 6px 16px 0; padding: 8px 12px; border-radius: 8px; background: #eef6fc; color: #0b5c8e; font-size: 12px; }
 .design-default-hint { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: #f3f8f4; color: #2f6b3f; font-size: 12px; }
+
+/* 토지이용계획 (VWorld) 줄별 판정 */
+.land-use { margin: 8px 0; border: 1px solid #e3e9ee; border-radius: 7px; padding: 6px 8px; background: white; font-size: 11px; }
+.land-use > summary { cursor: pointer; font-weight: 600; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.land-use-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.land-use-table th, .land-use-table td { border-bottom: 1px solid #eef2f5; padding: 4px; text-align: left; vertical-align: top; }
+.land-use-table th { color: #5b6b78; font-weight: 600; }

@@ -1,0 +1,143 @@
+"""VWorld 연속지적도·토지이용계획 → 매칭표 판정 → 입지 1차 판정 항목, 그리고 법령 별표 링크."""
+import httpx
+import pytest
+from shapely.geometry import box, mapping
+
+from app import landuse, lawapi, regulations, roofprints, siting_review, vworld
+from tests.test_siting_review import ASAN, by_id, offline  # noqa: F401  (fixture)
+
+
+def row(name, contact="1", pnu="4420010100100010000"):
+    return {"pnu": pnu, "prposAreaDstrcCodeNm": name, "cnflcAt": contact, "lastUpdtDt": "2026-11-01"}
+
+
+# ---------------------------------------------------------------- 매칭표 (혜민 25판)
+
+@pytest.mark.parametrize("name, code, result", [
+    ("습지주변관리지역", "K24", "INFO"),        # K60 관리지역이 아니라 더 긴 K24
+    ("도시자연공원구역", "K03", "BLOCK"),        # K33 공원구역이 아니라 K03
+    ("공원자연보존지구", "K28", "BLOCK"),        # K54 보존지구가 아니라 K28
+    ("생태경관보전지역", "K21", "BLOCK"),        # 가운뎃점 없는 표기
+    ("상수원보호구역", "K06", "BLOCK"),
+    ("연안침식관리구역(핵심관리구역)", "K43", "BLOCK"),  # 핵심이면 BLOCK
+    ("연안침식관리구역(완충관리구역)", "K43", "CHECK"),
+    ("대로3류(폭 25m~30m)", "K50", "BLOCK"),     # 도시·군계획시설 도로
+    ("도시개발구역", "K47", "CONSULT"),          # 데이터셋 목록 'K47과 같게 CONSULT'
+    ("계획관리지역", "K60", "PASS"),             # 계산용
+])
+def test_matching_table(name, code, result):
+    zone = landuse.judge_row(row(name))
+    assert (zone["code"], zone["result"]) == (code, result)
+
+
+def test_contact_unknown_and_hidden_rows():
+    touching = landuse.judge_row(row("상수원보호구역", contact="3"))
+    assert touching["result"] == "INFO" and "경계에 접함" in touching["note"] and touching["grade"] == "BLOCK"
+    unknown = landuse.judge_row(row("처음 보는 구역"))
+    assert unknown["result"] == "CHECK" and unknown["code"] is None
+    assert landuse.judge_row(row("가축사육제한구역")) is None  # '무관' 데이터셋
+    assert landuse.judge_row(row("과밀억제권역")) is None
+    judged = landuse.judge([row("계획관리지역"), row("농업진흥구역"), row("자연취락지구", contact="2")])
+    assert judged["overall"] == "BLOCK" and judged["zones"][0]["name"] == "농업진흥구역"
+    assert [zone["item"] for zone in judged["zones"]] == [10, 2, 10]
+
+
+# ---------------------------------------------------------------- VWorld 응답 읽기
+
+def test_vworld_parcel_and_land_use_parsing(monkeypatch):
+    monkeypatch.setenv("VWORLD_API_KEY", "test")
+    vworld._cache.clear()
+    cell = box(126.99, 36.78, 127.01, 36.80)
+    calls = []
+
+    def fake_get(url, params, timeout, headers):
+        calls.append((url, params))
+        if "getCtnlgsSpceWFS" in url:
+            assert params["output"] == "application/json" and params["bbox"].endswith("EPSG:4326")
+            south, west = map(float, params["bbox"].split(",")[:2])
+            assert 36 < south < 37 and 126 < west < 128  # 위도,경도 순서
+            body = {"type": "FeatureCollection", "features": [
+                {"type": "Feature", "geometry": mapping(cell), "properties": {"PNU": "4420010100100010000", "JIBUN": "1 임"}}]}
+        else:
+            assert params["pnu"] == "4420010100100010000" and params["format"] == "json"
+            body = {"landUses": {"field": [row("보전관리지역"), row("준보전산지")], "totalCount": "2"}}
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(vworld.httpx, "get", fake_get)
+    parcel = vworld.parcel_at(36.79, 127.0)
+    assert parcel["pnu"] == "4420010100100010000" and parcel["category"] == "임"
+    assert [r["prposAreaDstrcCodeNm"] for r in vworld.land_use(parcel["pnu"])] == ["보전관리지역", "준보전산지"]
+    assert all(params["key"] == "test" and params["domain"] for _, params in calls)
+
+
+def test_vworld_error_message(monkeypatch):
+    monkeypatch.setenv("VWORLD_API_KEY", "bad")
+    vworld._cache.clear()
+    monkeypatch.setattr(vworld.httpx, "get", lambda url, params, timeout, headers: httpx.Response(
+        200, json={"response": {"status": "ERROR", "error": {"code": "INCORRECT_KEY", "text": "인증키 정보가 올바르지 않습니다."}}},
+        request=httpx.Request("GET", url)))
+    with pytest.raises(vworld.VWorldError, match="인증키"):
+        vworld.land_use("4420010100100010000")
+
+
+# ---------------------------------------------------------------- 입지 판정 연결
+
+def review_with(monkeypatch, zones_rows, site_type="land", with_boundary=True):
+    monkeypatch.setenv("VWORLD_API_KEY", "test")
+    cell = box(126.999, 36.789, 127.001, 36.791)
+    parcel = {"pnu": "4420010100100010000", "jibun": "1 전", "category": "전", "address": None, "geometry": cell}
+    monkeypatch.setattr(vworld, "parcels_for", lambda site: ([parcel], 1))
+    monkeypatch.setattr(vworld, "parcel_at", lambda lat, lon: parcel)
+    monkeypatch.setattr(vworld, "land_use_many", lambda pnus: zones_rows)
+    monkeypatch.setattr(roofprints, "viewport", lambda *bounds: [])
+    target = {"latitude": ASAN[0], "longitude": ASAN[1], "geometry": mapping(cell.buffer(-.0002)) if with_boundary else None}
+    return siting_review.review(target, site_type)
+
+
+def test_land_use_decides_protection_and_farmland(offline, monkeypatch):  # noqa: F811
+    result = review_with(monkeypatch, [row("농림지역"), row("농업진흥구역"), row("개발제한구역", contact="2")])
+    assert result["connections"]["vworld"] == "ok"
+    assert by_id(result, 10)["result"] == "BLOCK" and "농업진흥구역" in by_id(result, 10)["reason"]
+    assert "용도지역: 농림지역" in by_id(result, 10)["reason"]
+    assert by_id(result, 2)["result"] == "CONSULT" and "개발제한구역(저촉" in by_id(result, 2)["reason"]
+    assert by_id(result, 4)["result"] == "PASS" and by_id(result, 5)["result"] == "PASS"
+    assert "지목 전" in by_id(result, 1)["reason"]
+    assert result["overall"] == "BLOCK"
+    assert [zone["name"] for zone in result["land_use"]["zones"]][0] == "농업진흥구역"
+
+
+def test_water_source_protection_from_land_use(offline, monkeypatch):  # noqa: F811
+    land = review_with(monkeypatch, [row("상수원보호구역")])
+    assert by_id(land, 5)["result"] == "BLOCK"
+    water = review_with(monkeypatch, [row("상수원보호구역")], site_type="floating")
+    assert by_id(water, 5)["result"] == "COND"
+
+
+def test_point_uses_parcel_boundary(offline, monkeypatch):  # noqa: F811
+    result = review_with(monkeypatch, [], with_boundary=False)
+    assert result["area_m2"] > 30000  # 0.002° × 0.002° 필지, 점 주변 30m 원이 아니라
+    assert by_id(result, 2)["result"] == "PASS"
+
+
+def test_without_key_items_stay_check(offline, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("VWORLD_API_KEY", raising=False)
+    monkeypatch.setattr(roofprints, "viewport", lambda *bounds: [])
+    cell = box(126.999, 36.789, 127.001, 36.791)
+    result = siting_review.review({"latitude": ASAN[0], "longitude": ASAN[1], "geometry": mapping(cell)}, "land")
+    assert result["connections"]["vworld"] == "unconfigured"
+    assert by_id(result, 4)["result"] == "CHECK" and by_id(result, 2)["result"] == "CHECK"
+
+
+# ---------------------------------------------------------------- 법령 별표 링크
+
+def test_appendix_links_open_the_law_page():
+    assert lawapi.public_url("국토의계획및이용에관한법률시행령", "별표1의2") == \
+        "https://www.law.go.kr/법령/국토의계획및이용에관한법률시행령"
+    assert lawapi.public_url("전기사업법", "제7조") == "https://www.law.go.kr/법령/전기사업법/제7조"
+    assert siting_review.law("환경영향평가법시행령", "별표3")["url"].endswith("/환경영향평가법시행령")
+    payload = {"법령": {"별표": {"별표단위": [
+        {"별표구분": "별표", "별표번호": "0001", "별표가지번호": "02", "별표제목": "[별표 1의2] 개발행위허가기준",
+         "별표내용": [["1. 분야별 검토사항"]], "별표서식PDF파일링크": "/LSW/flDownload.do?flSeq=1"}]}}}
+    assert lawapi._table(payload, "0001", "02") == ("[별표 1의2] 개발행위허가기준", "1. 분야별 검토사항",
+                                                    "https://www.law.go.kr/LSW/flDownload.do?flSeq=1")
+    assert lawapi._table(payload, "0003", "00") is None

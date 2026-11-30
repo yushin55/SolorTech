@@ -15,6 +15,23 @@ import httpx
 SEARCH_URL = "https://www.law.go.kr/DRF/lawSearch.do"
 SERVICE_URL = "https://www.law.go.kr/DRF/lawService.do"
 PUBLIC_URL = "https://www.law.go.kr/법령/{law}/{article}"
+LAW_URL = "https://www.law.go.kr/법령/{law}"
+SITE = "https://www.law.go.kr"
+
+
+def table_code(article):
+    """'별표1의2' → ('0001', '02'), else None."""
+    match = re.fullmatch(r"별표(\d+)(?:의(\d+))?", article.replace(" ", ""))
+    return (f"{int(match[1]):04d}", f"{int(match[2] or 0):02d}") if match else None
+
+
+def public_url(law_name, article_no):
+    """law.go.kr page that opens. 한글주소 has no form for 별표 (it answers
+    '해당 한글주소명을 찾을 수 없습니다'), so those go to the law's own page,
+    where the table is under the 별표·서식 tab."""
+    if table_code(article_no):
+        return LAW_URL.format(law=law_name)
+    return PUBLIC_URL.format(law=law_name, article=article_no)
 _cache = OrderedDict()
 _lock = threading.Lock()
 
@@ -46,10 +63,46 @@ def _texts(node):
             yield from _texts(value)
 
 
+def _units(node, key):
+    """Every dict under ``key`` (a dict or a list of dicts) anywhere in the JSON."""
+    if isinstance(node, dict):
+        for name, value in node.items():
+            if name == key:
+                yield from (value if isinstance(value, list) else [value])
+            else:
+                yield from _units(value, key)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _units(value, key)
+
+
+def _flat(value):
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        return "\n".join(filter(None, (_flat(part) for part in value)))
+    return ""
+
+
+def _table(payload, number, branch):
+    """(title, text, pdf link) of 별표 number/branch in a lawService JSON, or None."""
+    for unit in _units(payload, "별표단위"):
+        if not isinstance(unit, dict) or unit.get("별표구분", "별표") not in ("별표", None):
+            continue
+        if str(unit.get("별표번호", "")).zfill(4) != number or str(unit.get("별표가지번호", "00")).zfill(2) != branch:
+            continue
+        link = unit.get("별표서식PDF파일링크") or unit.get("별표서식파일링크") or ""
+        if isinstance(link, str) and link.startswith("/"):
+            link = SITE + link
+        return _flat(unit.get("별표제목")), _flat(unit.get("별표내용")), link or None
+    return None
+
+
 def article(law_name, article_no):
     """{"law", "article", "url", "text"?, "error"?} for one article of a current law."""
-    url = PUBLIC_URL.format(law=law_name, article=article_no)
+    url = public_url(law_name, article_no)
     result = {"law": law_name, "article": article_no, "url": url}
+    table = table_code(article_no)
     key = (law_name, article_no)
     with _lock:
         if key in _cache:
@@ -58,8 +111,8 @@ def article(law_name, article_no):
     jo = jo_code(article_no)
     if not oc:
         return {**result, "error": "법령 API 인증키(LAW_API_OC) 미설정"}
-    if not jo:
-        return {**result, "error": "별표·부칙은 원문 링크로 확인하세요."}
+    if not jo and not table:
+        return {**result, "error": "부칙은 원문 링크로 확인하세요."}
     try:
         with httpx.Client(timeout=10) as client:
             found = client.get(SEARCH_URL, params={"OC": oc, "target": "law", "type": "JSON", "query": law_name})
@@ -72,10 +125,19 @@ def article(law_name, article_no):
             if match is None:
                 # Unregistered IP/domain or a wrong key comes back as a short message, not a list.
                 raise ValueError(f"법령을 찾지 못했습니다 (응답: {found.text[:160]})")
-            body = client.get(SERVICE_URL, params={"OC": oc, "target": "law", "type": "JSON",
-                                                   "MST": match.get("법령일련번호"), "JO": jo})
+            params = {"OC": oc, "target": "law", "type": "JSON", "MST": match.get("법령일련번호")}
+            body = client.get(SERVICE_URL, params=params if table else {**params, "JO": jo})
             body.raise_for_status()
-            text = "\n".join(dict.fromkeys(_texts(body.json())))
+            if table:
+                found_table = _table(body.json(), *table)
+                if found_table is None:
+                    raise ValueError(f"{article_no}를 찾지 못했습니다.")
+                title, text, pdf = found_table
+                if pdf:
+                    result["pdf_url"] = pdf
+                text = "\n".join(part for part in (title, text) if part)
+            else:
+                text = "\n".join(dict.fromkeys(_texts(body.json())))
             if not text:
                 raise ValueError("조문 내용이 비어 있습니다.")
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:

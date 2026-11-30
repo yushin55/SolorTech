@@ -20,7 +20,7 @@ from pyproj import Transformer
 from shapely.geometry import Point, shape
 from shapely.ops import transform
 
-from . import geocoding, regulations, roofprints, siting_ordinances
+from . import geocoding, landuse, lawapi, regulations, roofprints, siting_ordinances, vworld
 
 logger = logging.getLogger(__name__)
 RANK = {"BLOCK": 5, "COND": 4, "CONSULT": 3, "CHECK": 2, "PASS": 1, "INFO": 0}
@@ -30,7 +30,6 @@ DISCLAIMER = ("1차 검토 결과입니다. 개발행위허가 등은 허가권�
               "해당 시·군 사전협의로 확인해야 합니다. 법률 자문이 아닙니다.")
 AS_OF = "2026-11-23"
 SOURCE = siting_ordinances.SOURCE
-LAW_URL = "https://www.law.go.kr/법령/{law}/{article}"
 REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 _to_5186 = Transformer.from_crs("EPSG:4326", "EPSG:5186", always_xy=True).transform
@@ -40,7 +39,7 @@ _last_reverse = 0.
 
 
 def law(name, article):
-    return {"law": name, "article": article, "url": LAW_URL.format(law=name, article=article)}
+    return {"law": name, "article": article, "url": lawapi.public_url(name, article)}
 
 
 RE_LAW = "재생에너지개발ㆍ이용ㆍ보급촉진법"
@@ -287,12 +286,99 @@ def _gyeonggi(target):
     return result
 
 
+# ------------------------------------------------------------ VWorld 토지이용계획
+
+def _land_use(site, target, has_boundary):
+    """필지(연속지적도)와 그 필지들의 용도지역·지구 판정. 키가 없거나 실패해도 판정은 계속한다."""
+    if not vworld.configured():
+        return {"status": "unconfigured", "zones": []}
+    try:
+        if has_boundary:
+            parcels, total = vworld.parcels_for(site)
+            point_parcel = None
+        else:
+            parcel = vworld.parcel_at(target["latitude"], target["longitude"])
+            parcels, total = ([parcel], 1) if parcel else ([], 0)
+            point_parcel = parcel["geometry"] if parcel and parcel["geometry"] is not None and parcel["geometry"].is_valid else None
+        rows = vworld.land_use_many([parcel["pnu"] for parcel in parcels])
+    except vworld.VWorldError as error:
+        logger.warning("VWorld land use failed: %s", error)
+        return {"status": "error", "error": str(error), "zones": []}
+    judged = landuse.judge(rows)
+    return {"status": "ok", "source": vworld.SOURCE, "rules": judged["source"],
+            "parcels": [{k: v for k, v in vworld.public(parcel).items() if k != "geometry"} for parcel in parcels],
+            "parcel_count": total, "zones": judged["zones"], "overall": judged["overall"], "point_parcel": point_parcel}
+
+
+def _stricter(first, second):
+    return first if RANK[first] >= RANK[second] else second
+
+
+def _apply_land_use(items, land, floating):
+    """Escalate items by the zones the 매칭표 assigns to them; PASS where VWorld shows none."""
+    by_id = {row["id"]: row for row in items}
+    zones = land["zones"]
+    parcels = land["parcels"]
+
+    def describe(rows):
+        return ", ".join(f"{zone['name']}({zone['relation'] or '관계 미상'}·{zone['result']})" for zone in rows)
+
+    def escalate(number, rows, none_text=None):
+        row = by_id[number]
+        if rows:
+            worst = max((zone["result"] for zone in rows), key=RANK.get)
+            row["result"] = _stricter(row["result"], worst)
+            row["reason"] += f" 토지이용계획: {describe(rows)}."
+            notes = [f"{zone['name']}: {zone['note']}" for zone in rows if zone.get("note")]
+            row["conditions_to_pass"] = list(dict.fromkeys(row["conditions_to_pass"] + notes))
+        elif none_text and row["result"] == "CHECK":
+            row["result"], row["reason"] = "PASS", none_text
+            row["needs_manual_check"] = []
+        row["label"] = LABELS[row["result"]]
+        row["data_sources"] = list(dict.fromkeys(row["data_sources"] + [vworld.SOURCE]))
+
+    # 1 지목: 연속지적도 지번 끝 글자(대·전·답·임 등)
+    if parcels and not floating:
+        row = by_id[1]
+        names = ", ".join(f"{p['jibun'] or p['pnu']}" for p in parcels[:4])
+        more = f" 외 {land['parcel_count'] - 4}필지" if land["parcel_count"] > 4 else ""
+        categories = sorted({p["category"] for p in parcels if p.get("category")})
+        row["reason"] = (f"필지 {names}{more} · 지목 {', '.join(categories) or '미확인'}. "
+                         "지목에 따라 농지전용·산지일시사용 등 허가 경로가 갈립니다."
+                         + (" 임야가 있으면 산지관리법 기준(평균경사 15° 이하 등)을 따릅니다." if "임" in categories else ""))
+        row["data_sources"] = list(dict.fromkeys(row["data_sources"] + [vworld.SOURCE]))
+        row["needs_manual_check"] = ["소유자·사용권(등기)"]
+    unmatched = [zone for zone in zones if zone["item"] is None and zone["result"] != "PASS"]
+    escalate(2, landuse.for_item(land, 2) + unmatched, "토지이용계획(VWorld)에 보호지역 표시가 없습니다.")
+    military = landuse.for_item(land, 3)
+    if military:
+        escalate(3, military)
+    else:
+        by_id[3]["reason"] = ("토지이용계획(VWorld)에 군사 관련 구역 표시는 없습니다. 군사기지·비행안전구역은 공개 제한 자료라 "
+                              "빠질 수 있어 토지이용계획확인서로 확인하세요.")
+    escalate(4, landuse.for_item(land, 4), "토지이용계획(VWorld)에 개발행위허가 제한·지구단위계획 표시가 없습니다.")
+    water = landuse.for_item(land, 5)
+    if any(zone["code"] == "K06" and zone["result"] == "BLOCK" for zone in water):
+        by_id[5]["data_sources"] = list(dict.fromkeys(by_id[5]["data_sources"] + [vworld.SOURCE]))
+        water = [zone for zone in water if zone["code"] != "K06"]  # 항목 5 본문이 이미 상수원보호구역 판정
+    escalate(5, water, "토지이용계획(VWorld)에 상수원보호구역·수변구역 표시가 없습니다.")
+    for number in (6, 7, 8, 10, 11):
+        escalate(number, landuse.for_item(land, number))
+    zoning = [zone["name"] for zone in zones if zone["grade"] == "계산용"]
+    if zoning:
+        for number in (10, 11):
+            by_id[number]["reason"] += f" 용도지역: {', '.join(zoning)}."
+
+
 def review(target, site_type="floating", capacity_kw=None, project=None):
     project = project or {}
     geometry = target.get("geometry")
     site = shape(geometry) if geometry else Point(target["longitude"], target["latitude"]).buffer(.0003)
     if site.is_empty or not site.is_valid:
         raise ValueError("판정할 부지 경계가 올바르지 않습니다.")
+    land = _land_use(site, target, bool(geometry))
+    if not geometry and land.get("point_parcel") is not None:
+        site = land["point_parcel"]  # 점만 찍었으면 그 필지 경계로 판정
     area = abs(_projected(site).area)
     floating = site_type == "floating"
     province, city, place_basis = locate(target["latitude"], target["longitude"])
@@ -300,6 +386,8 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     gg = _gyeonggi({"latitude": target["latitude"], "longitude": target["longitude"], "geometry": geometry})
     overlaps = [row["label"] for row in gg.get("items", []) if row.get("status") == "overlap"]
     water_source = "drinking_water_protection_area" in {row["id"] for row in gg.get("items", []) if row.get("status") == "overlap"}
+    water_zones = [zone for zone in land.get("zones", []) if zone["code"] == "K06" and zone["result"] == "BLOCK"]
+    water_source = water_source or bool(water_zones)
     gg_known = bool(gg.get("configured") and gg.get("items") and all(row.get("status") != "unknown" for row in gg["items"]))
     items = []
 
@@ -410,6 +498,9 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
                       "접속 여유가 없으면 발전사업허가가 불허될 수 있습니다.", [law("전기사업법", "제7조")],
                       manual=["한전 접속가능용량"]))
 
+    if land["status"] == "ok":
+        _apply_land_use(items, land, floating)
+
     decisive = [row for row in items if row["result"] != "INFO"]
     overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"
     return {"as_of": AS_OF, "reviewed_on": date.today().isoformat(), "site_type": site_type,
@@ -418,5 +509,6 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
                       "ordinance": ordinance and {k: ordinance[k] for k in ("name", "tiers", "slope_limit_deg", "note", "floating_rule")}},
             "overall": overall, "overall_label": LABELS[overall], "items": items,
             "disclaimer": DISCLAIMER, "source": SOURCE,
-            "connections": {"gyeonggi_layers": gg.get("status"), "vworld": bool(os.getenv("VWORLD_API_KEY", "").strip()),
+            "land_use": {key: value for key, value in land.items() if key != "point_parcel"},
+            "connections": {"gyeonggi_layers": gg.get("status"), "vworld": land["status"],
                             "law_api": bool(os.getenv("LAW_API_OC", "").strip())}}

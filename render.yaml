@@ -24,6 +24,12 @@ services:
         value: nominatim
       - key: WATER_PROVIDER
         value: overpass
+      # VWorld 국가중점데이터(연속지적도WFS조회·토지이용계획속성조회) 인증키는 대시보드에 직접 넣는다.
+      # VWORLD_DOMAIN은 키를 발급받을 때 등록한 서비스 URL과 같아야 한다.
+      - key: VWORLD_API_KEY
+        sync: false
+      - key: VWORLD_DOMAIN
+        value: https://solartech-gold.vercel.app
       # 비공개 데이터 레포(소유자/레포). 읽기 토큰은 Render 대시보드 Secret Files에
       # 이름 "data_token"으로 직접 넣는다(Blueprint에는 비밀값을 적지 않는다).
       - key: DATA_REPO

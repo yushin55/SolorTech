@@ -20,8 +20,8 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from . import (calibration, energy_cache, generation, kma, kwater, lawapi, mapfeatures, memory, regulations, roofprints,
-               siting_review, solar_regions, solartech, stations, waterbodies, weather)
+from . import (calibration, energy_cache, generation, kma, kwater, landuse, lawapi, mapfeatures, memory, regulations,
+               roofprints, siting_review, solar_regions, solartech, stations, vworld, waterbodies, weather)
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
 from .legacy_data import readable
@@ -597,6 +597,25 @@ def create_app(repository=None, seed=None):
                                         {"ownership": data.get("ownership")})
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+
+    @app.get("/api/vworld/parcel")
+    def vworld_parcel(latitude: float = Query(..., ge=33, le=39), longitude: float = Query(..., ge=124, le=132)):
+        """지도에서 찍은 점의 필지(연속지적도)와 그 필지의 용도지역·지구 판정."""
+        if not vworld.configured():
+            raise HTTPException(503, "VWorld 인증키(VWORLD_API_KEY)가 설정되지 않았습니다.")
+        try:
+            parcel = vworld.parcel_at(latitude, longitude)
+            if parcel is None:
+                return {"parcel": None, "zones": [], "overall": None, "source": vworld.SOURCE}
+            judged = landuse.judge(vworld.land_use(parcel["pnu"]))
+        except vworld.VWorldError as error:
+            raise HTTPException(502, str(error)) from error
+        return {"parcel": vworld.public(parcel), **judged, "source": vworld.SOURCE}
+
+    @app.get("/api/vworld/status")
+    def vworld_status():
+        """VWorld 키가 이 서버에서 동작하는지 (해외 서버 접속 제한 확인용)."""
+        return vworld.status()
 
     @app.get("/api/law/status")
     def law_status():
