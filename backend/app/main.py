@@ -1,13 +1,12 @@
 import base64
 import math
 import copy
-import ctypes
-import gc
 import csv
 import io
 import json
 import logging
 import os
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -21,7 +20,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from . import (calibration, energy_cache, generation, kma, kwater, lawapi, mapfeatures, regulations, roofprints,
+from . import (calibration, energy_cache, generation, kma, kwater, lawapi, mapfeatures, memory, regulations, roofprints,
                siting_review, solar_regions, solartech, stations, waterbodies, weather)
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
@@ -193,22 +192,18 @@ def measured_period_model(run, rows, mapping):
     return period_model_rows(run, sorted(years))
 
 
-def _release_memory():
-    """Hand freed analysis buffers back to the OS on a 512 MB instance.
-
-    glibc keeps freed blocks in per-thread arenas, so an instance's RSS ratchets
-    up run after run until Render stops it for exceeding its memory.
-    """
-    gc.collect()
-    try:
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except (OSError, AttributeError):  # not glibc (macOS, Windows, musl)
-        pass
-
-
 def execute_run(repo, identifier, snapshot):
     try:
         from .engine import run_analysis
+
+        # Wait (up to ~1 minute) for memory from other requests to come back before
+        # a 30-year analysis; starting anyway could stop the whole instance.
+        for _ in range(20):
+            if memory.has_headroom(memory.LIMIT_MB - 80):
+                break
+            time.sleep(3)
+        else:
+            raise ValueError("서버가 다른 작업으로 바빠 분석을 시작하지 못했습니다. 잠시 후 다시 분석하세요.")
 
         result = run_analysis(copy.deepcopy(snapshot))
         json.dumps(result, allow_nan=False)
@@ -225,7 +220,7 @@ def execute_run(repo, identifier, snapshot):
             run.update(status="failed", error=message[:1500], updated_at=now(), completed_at=now())
             repo.put("runs", run)
     finally:
-        _release_memory()
+        memory.release()
 
 
 def create_app(repository=None, seed=None):
@@ -283,6 +278,22 @@ def create_app(repository=None, seed=None):
         detail = [{key: item[key] for key in ("type", "loc", "msg") if key in item} for item in error.errors()]
         return JSONResponse(status_code=422, content={"detail": detail})
 
+    @app.middleware("http")
+    async def memory_guard(request, call_next):
+        path = request.url.path
+        before = memory.rss_mb()
+        # Listing runs is light; starting one (POST) or fetching map/site data is not.
+        heavy = memory.is_heavy(path) and not (request.method == "GET" and path.endswith("/runs"))
+        if heavy and not await run_in_threadpool(memory.has_headroom):
+            memory.report(request.method, path + " (거절)", before, memory.rss_mb())
+            return JSONResponse(status_code=503, content={"detail": memory.BUSY_MESSAGE}, headers={"Retry-After": "10"})
+        response = await call_next(request)
+        after = memory.rss_mb()
+        memory.report(request.method, path, before, after)
+        if heavy and after is not None and after >= memory.WARN_MB:
+            await run_in_threadpool(memory.release)
+        return response
+
     origins = os.getenv("CORS_ORIGINS", "http://localhost:5174,http://127.0.0.1:5174,http://localhost:5173,http://127.0.0.1:5173").split(",")
     app.add_middleware(CORSMiddleware, allow_origins=[item.strip() for item in origins],
                        allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type"])
@@ -295,7 +306,8 @@ def create_app(repository=None, seed=None):
                 "weather": weather.SOURCE, "weather_years": weather.long_term_years(),
                 "plants": len(kwater.load_registry()),
                 "calibration": result["selected_label"] if result else None,
-                "irradiance_correction": bool(((result or {}).get("weather_correction") or {}).get("applied"))}
+                "irradiance_correction": bool(((result or {}).get("weather_correction") or {}).get("applied")),
+                "memory_mb": round(memory.rss_mb() or 0), "memory_limit_mb": memory.LIMIT_MB}
 
     @app.get("/api/catalogs")
     def catalogs():
