@@ -596,7 +596,7 @@ function FinalStep(p: WizardProps & { run: Run }) {
       num(r.annual_kwh / 1000, 1),
       "MWh",
       energyBand(r)
-        ? `범위 ${num(energyBand(r)!.p10 / 1000, 0)}–${num(energyBand(r)!.p90 / 1000, 0)}`
+        ? `${r.energy_basis === "v8" ? "보수적~낙관적" : "범위"} ${num(energyBand(r)!.p10 / 1000, 0)}–${num(energyBand(r)!.p90 / 1000, 0)}`
         : "물리 모델 단독",
     ],
     ["편익·비용비 (B/C)", num(e.bc, 2), "", `총 공사비 ${num(e.capex / 100000000, 1)}억 원`],

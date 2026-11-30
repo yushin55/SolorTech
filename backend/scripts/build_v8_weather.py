@@ -1,0 +1,51 @@
+"""팀 v8 예측식용 기상청 관측 일자료를 작은 numpy 파일로 만든다.
+
+코드에 들어 있는 app/v8/observations.npz 를 새 관측소 자료로 바꿀 때 쓴다:
+    python scripts/build_v8_weather.py <ZIP> app/v8/observations.npz
+빌드 중 데이터 레포에 관측소 ZIP이 있으면 data/v8/observations.npz 로 만들어 그것을 먼저 쓴다.
+
+데이터 레포 어딘가에 있는 '33개관측소…zip' (또는 v8/ 폴더의 관측소 일자료 CSV·ZIP)을
+팀 원본 코드의 읽기 함수로 읽고, 계산에 쓰는 열(날짜·관측소·기온·일사·강수·일조율)만
+data/v8/observations.npz 에 저장한다. 서버는 이 파일만 읽어 메모리를 적게 쓴다.
+
+Usage:
+    python scripts/build_v8_weather.py <데이터 레포 폴더 | ZIP 파일> [저장 경로]
+"""
+
+import sys
+import unicodedata
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app import team_v8  # noqa: E402
+from app.v8 import solartech_pv_forecast as v8  # noqa: E402
+
+
+def sources(root):
+    root = Path(root)
+    if root.is_file():
+        return [root]
+    named = lambda path: unicodedata.normalize("NFC", path.name)  # noqa: E731
+    zips = sorted(path for path in root.rglob("*.zip") if "관측소" in named(path))
+    folders = sorted(path for path in root.rglob("v8") if path.is_dir())
+    return zips + folders
+
+
+def main(argv):
+    if len(argv) not in (2, 3):
+        raise SystemExit(__doc__)
+    found = sources(argv[1])
+    if not found:
+        raise SystemExit("v8 관측소 자료(이름에 '관측소'가 들어간 ZIP 또는 v8/ 폴더)가 없습니다.")
+    import pandas as pd
+    frame = pd.concat([v8._load_weather(path) for path in found], ignore_index=True)
+    frame = frame.drop_duplicates(["station_id", "date"], keep="last")
+    target = argv[2] if len(argv) == 3 else team_v8.BUILT_FILE
+    arrays = team_v8.write(frame, target)
+    stations = len(set(arrays["station_id"].tolist()))
+    print(f"v8 관측 자료: {len(arrays['date']):,}일, 관측소 {stations}곳 → {target}")
+
+
+if __name__ == "__main__":
+    main(sys.argv)

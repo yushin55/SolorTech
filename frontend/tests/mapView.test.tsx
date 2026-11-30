@@ -293,12 +293,19 @@ describe("climate-style map workspace", () => {
 });
 
 describe("Leaflet runtime and geometry editing", () => {
-  it("opens satellite imagery, keeps OSM available, and selects colored candidate SVGs", async () => {
-    const { container, onSelectCandidate } = renderMap();
+  it("opens the street map, switches to imagery when zoomed in, keeps a manual choice, and selects colored candidate SVGs", async () => {
+    const { container, map, onSelectCandidate } = renderMap();
+    const tileSrc = () => (container.querySelector("img.leaflet-tile") as HTMLImageElement).src;
     await waitFor(() => expect(container.querySelectorAll("img.leaflet-tile").length).toBeGreaterThan(0));
-    expect((container.querySelector("img.leaflet-tile") as HTMLImageElement).src).toContain("World_Imagery");
+    if (map.getZoom() < 17) {
+      expect(tileSrc()).toMatch(/^https:\/\/tile\.openstreetmap\.org\//);
+      act(() => { map.setZoom(17, { animate: false }); });
+    }
+    await waitFor(() => expect(tileSrc()).toContain("World_Imagery"));
     fireEvent.click(screen.getByRole("button", { name: "일반" }));
-    await waitFor(() => expect((container.querySelector("img.leaflet-tile") as HTMLImageElement).src).toMatch(/^https:\/\/tile\.openstreetmap\.org\//));
+    await waitFor(() => expect(tileSrc()).toMatch(/^https:\/\/tile\.openstreetmap\.org\//));
+    act(() => { map.setZoom(18, { animate: false }); });
+    expect(screen.getByRole("button", { name: "일반" }).getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelectorAll(`path[fill="${gradeInfo.recommended.color}"]`).length).toBe(1);
     fireEvent.click(container.querySelector(".site-pin")!);
     expect(onSelectCandidate).toHaveBeenCalledWith("c1");

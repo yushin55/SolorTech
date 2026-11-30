@@ -1697,7 +1697,7 @@ function Comparison({
           "",
           (r: Run) =>
             energyBand(r.result!)
-              ? `${basisLabel(r.result!)} (P10 ${num(energyBand(r.result!)!.p10 / 1000, 0)} MWh)`
+              ? `${basisLabel(r.result!)} (${energyBand(r.result!)!.low} ${num(energyBand(r.result!)!.p10 / 1000, 0)} MWh)`
               : "물리 모델 단독",
         ],
         [

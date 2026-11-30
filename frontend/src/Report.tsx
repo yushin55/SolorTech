@@ -28,7 +28,7 @@ export default function ReportBody({ run, appendix }: { run: Run; appendix: Reac
   const band = energyBand(result);
   const kpis: [ReactNode, string, string?][] = [
     ["설비용량", `${num(result.capacity_dc_kw, 0)} kW`, `AC ${num(result.capacity_ac_kw)} kW`],
-    ["연간 발전량", `${num(result.annual_kwh / 1000, 0)} MWh`, band ? `${basisLabel(result)} · 범위 ${num(band.p10 / 1000, 0)}–${num(band.p90 / 1000, 0)} MWh` : "물리 모델 단독"],
+    ["연간 발전량", `${num(result.annual_kwh / 1000, 0)} MWh`, band ? `${basisLabel(result)} · ${band.name === "P10–P90" ? "범위" : "보수적~낙관적"} ${num(band.p10 / 1000, 0)}–${num(band.p90 / 1000, 0)} MWh` : "물리 모델 단독"],
     [<Term name="설비이용률" key="cf" />, `${num(result.capacity_factor_pct, 1)}%`, `하루 ${num(result.daily_hours, 1)}시간 발전`],
     ["총 공사비", eok(costs.total), `kW당 ${num(costs.per_kw / 10000, 0)}만 원`],
     [<Term name="B/C" key="bc" />, num(e.bc, 2), e.bc != null && e.bc >= 1 ? "1 이상 · 비용 회수" : "1 미만"],

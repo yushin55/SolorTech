@@ -6,16 +6,19 @@ reanalysis weather and, when a calibration exists, corrects it with the model
 validated on K-water operating records.
 """
 
+import logging
 import math
 
 import pvlib
 
-from .. import calibration, energy_cache, kma, stations, team_model, weather
+from .. import calibration, energy_cache, kma, stations, team_model, team_v8, weather
 from . import catalog, guideline, siting
 from .common import ENGINE_VERSION, integer, number
 from .energy import long_term_energy, orientation_poa
 from .finance import calculate_finance
 from .geometry import calculate_layout, connection_distance
+
+log = logging.getLogger(__name__)
 
 
 def _layout(candidate, equipment, pitch):
@@ -221,17 +224,31 @@ def run_analysis(snapshot):
         _scale_energy(physics, calibrated, 1 - shading / 100)
     # The team's daily correction formula on the same weather (팀 실측 보정식).
     team = team_model.scaled(bundle.get("team"), dc_kw, 1 - shading / 100)
-    basis = equipment.get("energy_basis", "team")
+    # 팀 v8 예측식: 기상청 관측소 기상으로 다음 달부터 12개월 (계산이 가벼워 캐시하지 않는다).
+    try:
+        v8 = None if asset_source else team_v8.forecast(
+            latitude, longitude, dc_kw, equipment["tilt"], equipment["azimuth"], equipment.get("seasonal_tilts"),
+            1 - shading / 100, snapshot.get("as_of"))
+    except (ValueError, KeyError) as exc:
+        log.warning("v8 forecast skipped: %s", exc)
+        v8 = None
+    requested_basis = equipment.get("energy_basis", "v8")
+    basis = requested_basis
+    if basis == "v8" and v8 is None:
+        warnings.append("팀 v8 예측식에 쓸 기상청 관측 자료가 없어 팀 실측 보정식(v1)을 사용했습니다.")
+        basis = "team"
     if basis == "team" and team is None:
         warnings.append("팀 실측 보정식에 필요한 강수 자료가 없어 운영실적 보정값(없으면 물리 모델)을 사용했습니다.")
         basis = "calibrated"
     if basis == "calibrated" and calibrated is None:
-        if equipment.get("energy_basis", "team") == "calibrated":
+        if requested_basis == "calibrated":
             warnings.append("운영실적 보정 모델이 없어 물리 모델 발전량을 사용했습니다 (scripts/build_calibration.py 실행 필요).")
         basis = "physics"
+    use_v8 = basis == "v8"
     use_team = basis == "team"
     use_calibrated = basis == "calibrated"
     banded = team if use_team else calibrated if use_calibrated else None
+    v8_month = {row["month"]: row for row in v8["monthly"]} if v8 else {}
     monthly = []
     for index, row in enumerate(physics["monthly"]):
         item = {"month": row["month"], "physics_kwh": row["energy_kwh"], "poa_kwh_m2": row["poa_kwh_m2"],
@@ -246,8 +263,15 @@ def run_analysis(snapshot):
             item.update(team_kwh=match["energy_kwh"], precip_mm=match["precip_mm"])
             if use_team:
                 item.update(p10_kwh=match["p10_kwh"], p90_kwh=match["p90_kwh"])
-        item["energy_kwh"] = (item["team_kwh"] if use_team else item["calibrated_kwh"] if use_calibrated
-                              else item["physics_kwh"])
+        if v8:
+            match = v8_month[row["month"]]
+            item.update(v8_kwh=match["energy_kwh"], period=match["period"])
+            if use_v8:
+                # 하한 = 보수적(P90), 상한 = 낙관적(P10): 과거 같은 달 기상별 결과의 분포
+                item.update(p10_kwh=match["conservative_kwh"], p90_kwh=match["optimistic_kwh"],
+                            precip_mm=match["precip_mm"])
+        item["energy_kwh"] = (item["v8_kwh"] if use_v8 else item["team_kwh"] if use_team
+                              else item["calibrated_kwh"] if use_calibrated else item["physics_kwh"])
         monthly.append(item)
     annual = sum(row["energy_kwh"] for row in monthly)
     hours = 8760
@@ -262,7 +286,9 @@ def run_analysis(snapshot):
     economics = calculate_finance(annual, capex, operating, finance, purpose)
     stress = []
     cases = [(f"발전량 −{pct:g}%", 1 - pct / 100) for pct in finance.get("stress_pcts", [5, 10])]
-    if banded:
+    if use_v8 and v8["annual_conservative_kwh"]:
+        cases.insert(0, ("보수적 예상 P90", v8["annual_conservative_kwh"] / v8["annual_kwh"]))
+    elif banded:
         cases.insert(0, ("검증 하한 P10", banded["annual_p10_kwh"] / banded["annual_kwh"]))
     for label, factor in cases:
         case = calculate_finance(annual * factor, capex, operating, finance, purpose)
@@ -290,6 +316,7 @@ def run_analysis(snapshot):
             key: calibrated[key] for key in ("model", "model_label", "annual_kwh", "annual_p10_kwh", "annual_p90_kwh",
                                              "annual_by_year", "band_basis", "band_plants", "excluded_plant", "validation")},
         "team_model": None if team is None else {key: value for key, value in team.items() if key != "monthly"},
+        "team_v8": v8,
         "steps": {
             "site": {**factors, "climate": kma.climate_check(latitude, longitude, monthly, physics["years"]),
                      "weather_station": nearby[0], "nearby_stations": nearby,
@@ -355,6 +382,14 @@ def run_analysis(snapshot):
         assumptions.append(f"주변 장애물 음영 손실 {shading:g}%를 월별 발전량에 일괄 반영했습니다(사용자 입력 가정).")
     if use_calibrated:
         assumptions.append(f"발전량은 {calibrated['model_label']} 결과이며, 범위는 {calibrated['band_basis']}입니다.")
+    if use_v8:
+        c = v8["coefficients"]
+        assumptions.append(f"발전량은 {v8['model_label']}: {v8['formula']} (scale={c['scale']:.4f}, β0={c['beta0']:.4f}, "
+                           f"β1={c['beta1_per_hour']:.4f}, 흐린 날 가중치={c['cloudy_weight']}). "
+                           f"{v8['period']} 12개월 예측, 기상청 {v8['station']['name']} 관측소({v8['station']['distance_km']}km) "
+                           f"같은 달 과거 기상 평균. 12개월 합계를 1년차 발전량으로 재무 분석에 씁니다.")
+        assumptions.append(f"예상 범위: {v8['range_basis']}.")
+        assumptions += v8["limits"]
     if use_team:
         assumptions.append(f"발전량은 {team['model_label']}: {team['formula']} "
                            f"(a={team['coefficients']['a']}, γ={team['coefficients']['gamma']}, "

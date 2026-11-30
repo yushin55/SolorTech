@@ -12,6 +12,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -863,7 +864,9 @@ def create_app(repository=None, seed=None):
                 raise HTTPException(429, "분석 대기열이 가득 찼습니다. 잠시 후 다시 실행하세요.")
         snapshot = copy.deepcopy({"project": project, "candidate": candidate, "design": design,
                                    "engine_version": VERSION,
-                                   "weather": {"source": weather.SOURCE, "years": weather.long_term_years()}})
+                                   "weather": {"source": weather.SOURCE, "years": weather.long_term_years()},
+                                   # v8 예측 기준일: 다시 실행해도 같은 12개월을 계산하게 고정
+                                   "as_of": datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()})
         run = record({"project_id": project["id"], "design_id": identifier, "status": "running", "snapshot": snapshot, "result": None, "error": None})
         repo.put("runs", run)
         if sync:

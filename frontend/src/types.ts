@@ -197,6 +197,9 @@ export type MonthRow = {
   physics_kwh: number;
   calibrated_kwh?: number;
   team_kwh?: number;
+  v8_kwh?: number;
+  /** v8: forecast month this calendar month stands for, e.g. "2027-01" */
+  period?: string;
   precip_mm?: number;
   p10_kwh?: number;
   p90_kwh?: number;
@@ -230,6 +233,35 @@ export type TeamModel = {
     bias_pct: number;
   };
 };
+export type TeamV8 = {
+  model: string;
+  model_label: string;
+  formula: string;
+  terms: Record<string, string>;
+  coefficients: { scale: number; beta0: number; beta1_per_hour: number; cloudy_weight: number };
+  fitted_on: string;
+  source: string;
+  limits: string[];
+  as_of: string;
+  period: string;
+  station: { id: number; name: string; distance_km: number; latitude: number; longitude: number; min_history_years: number; latest_day: string };
+  annual_kwh: number;
+  annual_conservative_kwh: number | null;
+  annual_optimistic_kwh: number | null;
+  periods: { period: string; energy_kwh: number }[];
+  range_label: string;
+  range_basis: string;
+  validation: {
+    monthly_wape_pct: number;
+    daily_wape_pct: number;
+    annual_wape_pct: number;
+    plant_months: number;
+    plants: number;
+    weather: string;
+    forecast_weather_validated: boolean;
+  };
+  monthly: { period: string; month: number; energy_kwh: number; conservative_kwh: number; optimistic_kwh: number; tilt: number; years: number[] }[];
+};
 export type CostItem = {
   key: string;
   label: string;
@@ -245,8 +277,9 @@ export type Result = {
   specific_yield: number;
   capacity_factor_pct: number;
   daily_hours: number;
-  energy_basis: "team" | "calibrated" | "physics";
+  energy_basis: "v8" | "team" | "calibrated" | "physics";
   team_model?: TeamModel | null;
+  team_v8?: TeamV8 | null;
   monthly: MonthRow[];
   physics: {
     annual_kwh: number;

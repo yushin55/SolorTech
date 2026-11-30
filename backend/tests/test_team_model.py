@@ -45,7 +45,9 @@ def test_daily_inputs_sum_local_days():
 
 
 def test_team_basis_drives_energy_and_band(snapshot, rainy_weather):  # noqa: F811
-    result = run_analysis(deepcopy(snapshot))
+    chosen = deepcopy(snapshot)
+    chosen["design"]["equipment"]["energy_basis"] = "team"
+    result = run_analysis(chosen)
     team = result["team_model"]
     assert result["energy_basis"] == "team"
     assert result["annual_kwh"] == pytest.approx(sum(row["team_kwh"] for row in result["monthly"]))
@@ -64,7 +66,9 @@ def test_physics_choice_and_missing_precipitation(snapshot, rainy_weather, monke
 
     monkeypatch.setattr(weather, "hourly", synthetic_frame)  # an old cache without precipitation
     energy_cache.clear_memory()
-    result = run_analysis(deepcopy(snapshot))
+    chosen = deepcopy(snapshot)
+    chosen["design"]["equipment"]["energy_basis"] = "team"
+    result = run_analysis(chosen)
     assert result["team_model"] is None
     assert result["energy_basis"] in ("calibrated", "physics")
     assert any("강수" in warning for warning in result["provenance"]["warnings"])

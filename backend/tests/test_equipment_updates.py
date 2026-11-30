@@ -92,7 +92,8 @@ def test_new_equipment_analysis_and_actual_period_comparison_use_same_assumption
     monkeypatch.setattr(calibration, "apply", lambda *args, **kwargs: None)
     design = defaults("land")
     design["equipment"].update(module_preset=module, inverter_model="dass_dsp_33125kshk_nj1",
-                               inverter_efficiency=.953, capacity_mode="capacity", target_capacity_kw=100)
+                               inverter_efficiency=.953, capacity_mode="capacity", target_capacity_kw=100,
+                               energy_basis="physics")  # the period comparison below re-runs physics
     candidate = CandidateCreate(name="새 장비 검토", latitude=36.5, longitude=127, site_type="land").model_dump()
     snapshot = {"candidate": candidate, "design": design, "weather": {"years": [2024]}}
     original = deepcopy(snapshot)

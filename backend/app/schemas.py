@@ -120,7 +120,7 @@ class Equipment(StrictModel):
     inverter_efficiency: float = Field(default=0.96, ge=.5, le=1)
     system_loss_pct: float = Field(default=14, ge=0, lt=100)
     shading_loss_pct: float = Field(default=0, ge=0, lt=100)
-    energy_basis: Literal["team", "calibrated", "physics"] = "team"
+    energy_basis: Literal["v8", "team", "calibrated", "physics"] = "v8"
 
 
 class SolarEstimateRequest(StrictModel):

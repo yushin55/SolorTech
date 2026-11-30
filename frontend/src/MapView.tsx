@@ -41,6 +41,8 @@ import {
 import type { MapMetric, SiteRanking } from "./mapData";
 type Mode = "view" | "polygon" | "exclusion" | "grid" | "edit";
 type Basemap = "street" | "satellite" | "none";
+/** From this zoom the street map shows little; buildings are judged on imagery. */
+export const SATELLITE_ZOOM = 17;
 export type ClimateMode = "potential" | "generation" | "regulations";
 type Props = {
   candidate: Candidate | null;
@@ -192,7 +194,9 @@ export default function MapView({
   const [mode, setMode] = useState<Mode>("view"),
     [draft, setDraft] = useState<number[][]>([]),
     [ready, setReady] = useState(false),
-    [basemap, setBasemap] = useState<Basemap>("satellite"),
+    // "auto": street map for finding places, imagery once zoomed in or a building is picked.
+    [basemapChoice, setBasemapChoice] = useState<Basemap | "auto">("auto"),
+    [zoomLevel, setZoomLevel] = useState(0),
     [tileError, setTileError] = useState(false),
     [busy, setBusy] = useState(false),
     [mapError, setMapError] = useState("");
@@ -219,6 +223,8 @@ export default function MapView({
   const regionPoint = selection?.findKind === "region" ? selection : null;
   const selectionLoading = !!regionPoint?.identifying;
   const picked = selection?.findKind === "region" ? null : selection;
+  const basemap: Basemap = basemapChoice !== "auto" ? basemapChoice
+    : zoomLevel >= SATELLITE_ZOOM || picked?.findKind === "building" ? "satellite" : "street";
   const activeSiteTab = regionPoint && siteTab === "overview" ? "potential" : siteTab;
   const selectionAbort = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -381,8 +387,10 @@ export default function MapView({
       );
       for (const layer of [street, satellite])
         layer.on("tileerror", () => setTileError(true));
-      satellite.addTo(instance);
       tiles.current = { street, satellite };
+      const created = instance;
+      setZoomLevel(created.getZoom());
+      created.on("zoomend", () => setZoomLevel(created.getZoom()));
       instance.on("click", (event: L.LeafletMouseEvent) => {
         const current = latest.current;
         if (modeRef.current === "view") {
@@ -1209,8 +1217,9 @@ export default function MapView({
               aria-pressed={basemap === key}
               className={basemap === key ? "active" : ""}
               disabled={!ready}
+              title={basemapChoice === "auto" ? "확대하거나 건물을 고르면 위성으로 바뀝니다. 누르면 이 배경으로 고정합니다." : undefined}
               onClick={() => {
-                setBasemap(key);
+                setBasemapChoice(key);
                 setTileError(false);
               }}
             >

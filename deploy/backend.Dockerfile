@@ -1,6 +1,6 @@
 # Render 배포용 백엔드 이미지 (빌드 컨텍스트: 레포 루트)
 # 비공개 데이터 레포의 K-water·기상청 원본 자료로 import_data → build_calibration을 빌드 중에
-# 실행해 가공 자료와 보정 모델만 이미지에 넣는다. 원본은 같은 단계에서 지워 레이어에도 남지 않는다.
+# 실행해 가공 자료와 보정 모델만 이미지에 넣는다. 팀 v8 예측식용 관측소 ZIP도 작은 파일로 바꿔 넣는다. 원본은 같은 단계에서 지워 레이어에도 남지 않는다.
 FROM python:3.11-slim
 WORKDIR /app
 # 스레드마다 malloc 영역을 따로 만들지 않게 2개로 제한해 무료 인스턴스 512MB 안에서 메모리가 계속 늘지 않게 한다.
@@ -25,6 +25,8 @@ RUN --mount=type=secret,id=data_token,required=true \
      || echo "WARNING: 설비정보·발전실적 가져오기 실패 - 해당 화면은 비어 있습니다") \
  && (python scripts/build_calibration.py \
      || echo "WARNING: 보정 모델 생성 실패 - 물리 모델만으로 실행됩니다") \
+ && (python scripts/build_v8_weather.py /raw \
+     || echo "참고: 데이터 레포에 v8 관측소 ZIP 없음 - 코드에 포함된 관측 자료(app/v8)를 씁니다") \
  && (python scripts/prefetch_weather.py \
      || echo "WARNING: 평년 기상 미리받기 실패 - 첫 분석 때 내려받습니다") \
  && rm -rf /raw
