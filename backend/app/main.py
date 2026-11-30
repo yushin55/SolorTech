@@ -20,8 +20,8 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from . import (calibration, energy_cache, generation, kma, kwater, landuse, lawapi, mapfeatures, memory, regulations,
-               roofprints, siting_review, solar_regions, solartech, stations, vworld, waterbodies, weather)
+from . import (calibration, energy_cache, generation, kma, kwater, landuse, lawapi, mapfeatures, memory, rda,
+               regulations, roofprints, siting_review, solar_regions, solartech, stations, vworld, waterbodies, weather)
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
 from .legacy_data import readable
@@ -597,6 +597,14 @@ def create_app(repository=None, seed=None):
                                         {"ownership": data.get("ownership")})
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+
+    @app.get("/api/weather/point")
+    def weather_at_point(latitude: float = Query(..., ge=33, le=39), longitude: float = Query(..., ge=124, le=132)):
+        """지도에서 누른 좌표의 기상정보: 가장 가까운 농진청 농업기상 관측지점의 평년값·최근 12개월."""
+        result = rda.at(latitude, longitude)
+        if result is None:
+            raise HTTPException(503, "농진청 관측지점 요약 자료가 없습니다 (scripts/build_rda_weather.py).")
+        return result
 
     @app.get("/api/vworld/parcel")
     def vworld_parcel(latitude: float = Query(..., ge=33, le=39), longitude: float = Query(..., ge=124, le=132)):

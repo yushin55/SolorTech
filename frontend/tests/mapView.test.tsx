@@ -29,6 +29,16 @@ const objects = [
 ] as const;
 const response = (value: unknown) => new Response(JSON.stringify(value));
 const regionalLocation = { status: "available", location: { district: "수원시 팔달구", administrative: "인계동", legal: "인계동" } };
+const weatherMonth = { temp: 12, temp_max: 17, temp_min: 7, humidity: 70, wind: 1.2, precip: 100, solar: 118, sunshine: 200 };
+const pointWeather = {
+  station: { id: "441707D001", name: "수원시 서둔동", province: "경기도", latitude: 37.27, longitude: 126.99, altitude_m: 34,
+    distance_km: 3.4, first_day: "2013-03-22", last_day: "2026-11-29",
+    annual: { ...weatherMonth, temp: 13.4, precip: 1154.7, solar: 1425.6, sunshine: 2491.2 },
+    normals: Array.from({ length: 12 }, (_, i) => ({ ...weatherMonth, month: i + 1 })),
+    recent: [{ ...weatherMonth, month: "2026-10" }] },
+  nearby: [{ id: "x", name: "화성시 장안면", province: "경기도", distance_km: 18.2 }],
+  source: "농촌진흥청 농업기상정보서비스", collected: "2026-11-30", notes: ["관측 원본입니다."],
+};
 function mockApi(rows: readonly unknown[] = []) {
   const fetch = vi.fn(async (url: string) => response(url.includes("regulations/catalog") ? { configured: false, layers: [], notice: "미연결" }
     : url.endsWith("/plants") ? { plants: [] }
@@ -37,6 +47,7 @@ function mockApi(rows: readonly unknown[] = []) {
       annual_kwh: 124000, module_count: 224, references: [], capacity_basis: "경계 면적 기준", notice: "등록 운영실적 기반 예비 추정" }
     : url.includes("/roofprints?") ? { results: [], attribution: "Overture" }
     : url.includes("/map-features?") ? { results: rows, total: rows.length, attribution: "OSM", warning: null }
+    : url.includes("/weather/point?") ? pointWeather
     : url.includes("/guideline/site?") ? { province: "경기도", nearest_city: "수원", optimal_tilt: 31, weather_station: { name: "수원", distance_km: 2.5 } }
     : url.includes("/solar-region/location?") ? regionalLocation
     : url.includes("/solar-region?") ? { ...regionalLocation, source_url: "https://climate.gg.go.kr/ips/engy/solar-adoption",
@@ -161,6 +172,10 @@ describe("selectable map objects", () => {
     await screen.findByRole("heading", { name: "수원시 팔달구 인계동", level: 3 });
     expect(await screen.findByRole("table")).toBeTruthy();
     expect(screen.getAllByText("8,819.17 GWh").length).toBeGreaterThan(0);
+    const weather = await screen.findByRole("region", { name: "선택 위치 기상" });
+    expect(within(weather).getByText("수원시 서둔동")).toBeTruthy();
+    expect(within(weather).getByText("1,426")).toBeTruthy();
+    expect(within(weather).getByText("월별 평년값")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "발전현황", exact: true }));
     expect(screen.getByText("9.06 GWh")).toBeTruthy();
     expect(screen.getByText("3.96 ha")).toBeTruthy();

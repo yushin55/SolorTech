@@ -3,6 +3,7 @@ import { api, num } from "./api";
 import type { Candidate, Design, Run, SiteInfo, SiteType, WaterBody } from "./types";
 import RegionalSolar from "./RegionalSolar";
 import SiteSolar from "./SiteSolar";
+import PointWeather from "./PointWeather";
 import type { RegionalLocation, RegionalSummary } from "./RegionalSolar";
 
 type Props = {
@@ -107,6 +108,8 @@ export default function SelectedSite({ site, regionPoint, siteType, savedName, s
             onOpenGyeonggi={onOpenGyeonggi} onRetry={() => setRetry((old) => old + 1)} />
         </details>}
     </>}
+    {hasSelection && latitude != null && longitude != null && latitude >= 33 && latitude <= 39 && longitude >= 124 && longitude <= 132 &&
+      <PointWeather latitude={latitude} longitude={longitude} />}
     {site && tab === "overview" && <>
       <dl className="selected-site-facts">
         <div><dt>{building ? "건축물 용도" : "대상 유형"}</dt><dd>{site.kind}</dd></div>
