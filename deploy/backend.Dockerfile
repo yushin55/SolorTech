@@ -4,7 +4,8 @@
 FROM python:3.11-slim
 WORKDIR /app
 # 스레드마다 malloc 영역을 따로 만들지 않게 2개로 제한해 무료 인스턴스 512MB 안에서 메모리가 계속 늘지 않게 한다.
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
+# pyarrow 기본 jemalloc 풀은 Overture 건물 자료를 읽은 메모리를 OS에 돌려주지 않아 쌓인다(측정: 690MB 잔류).
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2 ARROW_DEFAULT_MEMORY_POOL=system
 
 COPY backend/requirements.lock ./requirements.lock
 RUN pip install --no-cache-dir -r requirements.lock

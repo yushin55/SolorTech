@@ -65,3 +65,9 @@ def test_a_high_resting_level_alone_does_not_block(monkeypatch):
     monkeypatch.setattr(memory, "release", lambda: None)
     monkeypatch.setattr(memory, "_cleaners", [])
     assert memory.has_headroom() is True
+
+
+def test_arrow_uses_the_system_pool():
+    import pyarrow
+
+    assert pyarrow.default_memory_pool().backend_name == "system"

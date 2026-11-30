@@ -35,6 +35,12 @@ def release():
     """Hand freed buffers back to the OS (glibc keeps them per thread otherwise)."""
     gc.collect()
     try:
+        import pyarrow
+
+        pyarrow.default_memory_pool().release_unused()
+    except (ImportError, AttributeError):
+        pass
+    try:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
     except (OSError, AttributeError):  # not glibc (macOS, Windows, musl)
         pass
