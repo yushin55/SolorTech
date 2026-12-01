@@ -365,6 +365,8 @@ export default function MapView({
       // Saved site fills must sit underneath individual building selections.
       instance.createPane("objects-building").style.zIndex = "450";
       instance.createPane("object-selection").style.zIndex = "460";
+      // 그리는 중인 경계는 건물(450)·선택 표시(460)보다 위에 둔다.
+      instance.createPane("drawing").style.zIndex = "470";
       instance.createPane("regulations").style.zIndex = "340";
       instance.getPane("regulations")!.style.pointerEvents = "none";
       const street = L.tileLayer(
@@ -711,18 +713,28 @@ export default function MapView({
     if (!m || !ready || !draft.length) return;
     const group = L.layerGroup().addTo(m);
     const points = draft.map((p) => [p[1], p[0]] as L.LatLngTuple);
+    // 땅 경계(주황)·건물(하늘색)과 구분되는 진한 분홍, 흰 테두리로 위성 배경에서도 보이게.
     L.polyline([...points, ...(draft.length > 2 ? [points[0]] : [])], {
-      color: "#d97706",
-      weight: 2.5,
-      dashArray: "5 3",
+      pane: "drawing",
+      color: "#ffffff",
+      weight: 6,
+      opacity: 0.9,
+      interactive: false,
+    }).addTo(group);
+    L.polyline([...points, ...(draft.length > 2 ? [points[0]] : [])], {
+      pane: "drawing",
+      color: "#e11d48",
+      weight: 3,
+      dashArray: "8 5",
       interactive: false,
     }).addTo(group);
     points.forEach((p) =>
       L.circleMarker(p, {
-        radius: 4,
+        pane: "drawing",
+        radius: 6,
         color: "#fff",
-        weight: 1.5,
-        fillColor: "#d97706",
+        weight: 2,
+        fillColor: "#e11d48",
         fillOpacity: 1,
         interactive: false,
       }).addTo(group),

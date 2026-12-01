@@ -359,7 +359,7 @@ describe("Leaflet runtime and geometry editing", () => {
     const drawn: L.Layer[] = [];
     map.eachLayer((layer) => { if (layer instanceof L.CircleMarker || (layer instanceof L.Polyline && !(layer instanceof L.Polygon))) drawn.push(layer); });
     expect(drawn.filter((layer) => layer instanceof L.CircleMarker)).toHaveLength(3);
-    expect(drawn.some((layer) => layer instanceof L.Polyline && (layer as L.Polyline).options.dashArray === "5 3")).toBe(true);
+    expect(drawn.some((layer) => layer instanceof L.Polyline && (layer as L.Polyline).options.dashArray === "8 5" && layer.options.pane === "drawing")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "경계 저장 (3)" }));
     await waitFor(() => expect(onAddCandidate).toHaveBeenCalledTimes(1));
     expect(onAddCandidate).toHaveBeenCalledWith({
