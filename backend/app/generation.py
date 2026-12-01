@@ -80,6 +80,33 @@ def _source_title(filename):
     return re.sub(r"^한국남부발전\(주\)_+", "", title).strip()
 
 
+DATE_COLUMNS = ("년월일", "거래일자")
+TOTAL_COLUMNS = ("총량(kw)", "총량", "총량(kWh)", "총량(kwh)", "합계")
+
+
+def _hour_columns(fields):
+    """Column for each hour 1..24: '1'..'24', '1시'..'24시' or '0-1시 발전량(kWh)'..'23-24시 …' (hour ending)."""
+    by_hour = {}
+    for field in fields:
+        name = field.strip()
+        match = re.fullmatch(r"(\d{1,2})시?", name) or re.fullmatch(r"\d{1,2}-(\d{1,2})시.*", name)
+        if match and 1 <= int(match[1]) <= 24:
+            by_hour.setdefault(int(match[1]), field)
+    return [by_hour[h] for h in range(1, 25)] if len(by_hour) == 24 else None
+
+
+def plant_key(value):
+    """'1', '1.0', 1 → '1'; empty → None (발전소ID linking)."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        number = float(text)
+        return str(int(number)) if number.is_integer() else text
+    except ValueError:
+        return text
+
+
 def parse_csv(content, filename):
     for encoding in ("utf-8-sig", "cp949"):
         try:
@@ -90,26 +117,30 @@ def parse_csv(content, filename):
     else:
         raise ValueError(f"{filename}: UTF-8/CP949 CSV가 아닙니다.")
     table = csv.DictReader(io.StringIO(text), strict=True)
-    fields = table.fieldnames or []
+    table.fieldnames = [str(f).strip() for f in (table.fieldnames or [])]
+    fields = table.fieldnames
     monthly = {"년월", "발전실적"}.issubset(fields)
-    total = next((key for key in ("총량(kw)", "총량", "총량(kWh)") if key in fields), None)
-    if not monthly and not ({"년월일", "호기"}.issubset(fields) and total and all(str(i) in fields for i in range(1, 25))):
+    date_column = next((key for key in DATE_COLUMNS if key in fields), None)
+    total = next((key for key in TOTAL_COLUMNS if key in fields), None)
+    hours_columns = _hour_columns(fields)
+    if not monthly and not (date_column and total and hours_columns):
         raise ValueError(f"{filename}: 지원하지 않는 발전실적 열 구조입니다.")
+    has_plant_id = "발전소ID" in fields
     records, rejected = [], []
     for row_number, row in enumerate(table, 2):
         try:
             if None in row or any(v is None for v in row.values()):
                 raise ValueError("열 수 불일치")
-            period = row["년월"].strip() if monthly else row["년월일"].strip()
+            period = row["년월"].strip() if monthly else row[date_column].strip()[:10]
             if monthly:
                 if not re.fullmatch(r"\d{4}-\d{2}", period):
                     raise ValueError("년월 형식 오류")
                 date.fromisoformat(period + "-01")
             else:
                 date.fromisoformat(period)
-            unit = row.get("호기", "").strip()
+            unit = row.get("호기", "").strip() if "호기" in fields else "1"
             value = number(row["발전실적"] if monthly else row[total])
-            hours = None if monthly else [number(row[str(i)]) for i in range(1, 25)]
+            hours = None if monthly else [number(row[column]) for column in hours_columns]
             flags = []
             if value is None:
                 flags.append("invalid_value")
@@ -118,8 +149,9 @@ def parse_csv(content, filename):
                     flags.append("incomplete_hours")
                 elif value is not None and abs(sum(hours) - value) > max(.1, value * .001):
                     flags.append("hour_total_mismatch")
-            records.append({"period": period, "unit": unit, "value": value, "hours": hours,
-                            "flags": flags, "source_row": row_number, "raw": row})
+            records.append({"period": period, "unit": unit, "value": value, "hours": hours, "flags": flags,
+                            "plant_id": plant_key(row.get("발전소ID")) if has_plant_id else None,
+                            "source_row": row_number, "raw": row})
         except (ValueError, TypeError) as error:
             rejected.append({"source_row": row_number, "reason": str(error)})
     return {"encoding": encoding, "resolution": "monthly" if monthly else "daily", "records": records,
@@ -127,7 +159,13 @@ def parse_csv(content, filename):
             "unit_basis": UNIT_BASIS, "title": _source_title(filename)}
 
 
-def links(filename, unit, resolution, assets):
+def links(filename, unit, resolution, assets, plant_id=None):
+    if plant_id:
+        # 전처리 파일의 발전소ID는 설비정보의 발전소ID와 같은 번호다(호기와 상관없이 그 발전소).
+        matched = [a for a in assets if plant_key(a.get("source_id")) == plant_id]
+        if len(matched) == 1:
+            return [matched[0]["id"]], "발전소ID 일치", []
+        return [], "발전소ID 일치", ["설비정보에 같은 발전소ID가 없거나 여러 개라 자동 연결하지 않음"]
     candidates = [a for a in assets if a.get("generation_file") and file_key(a["generation_file"]) == file_key(filename)]
     basis = "엑셀 발전량 파일명 + 호기"
     if not candidates:
@@ -213,16 +251,21 @@ def ingest_archive(archive_path, data_root, output_dir, assets):
             digest = sha(raw_path.read_bytes())
             source = source_history.get(digest, {"source_file": raw_path.name, "raw_path": str(raw_path.relative_to(data_root))})
             filename = source["source_file"]
-            parsed = parse_csv(raw_path.read_bytes(), filename)
+            try:
+                parsed = parse_csv(raw_path.read_bytes(), filename)
+            except ValueError as error:
+                parsed_files.append({**source, "sha256": digest, "error": str(error), "input_rows": 0, "rejected": []})
+                continue
             parsed_files.append({**source, "sha256": digest, "encoding": parsed["encoding"],
                                  "input_rows": len(parsed["records"]) + len(parsed["rejected"]), "rejected": parsed["rejected"]})
             # Ignore export date for identity, preserving it in provenance.
             family = canonical(re.sub(r"_\d{8}\.csv$", "", filename, flags=re.I))
             for row in parsed["records"]:
-                identity = f"{family}|{row['unit']}|{parsed['resolution']}"
+                identity = (f"plant:{row['plant_id']}|{row['unit']}|{parsed['resolution']}" if row.get("plant_id")
+                            else f"{family}|{row['unit']}|{parsed['resolution']}")
                 series_id = "kospo-" + sha(identity.encode())[:20]
                 if series_id not in series:
-                    asset_ids, basis, issues = links(filename, row["unit"], parsed["resolution"], assets)
+                    asset_ids, basis, issues = links(filename, row["unit"], parsed["resolution"], assets, row.get("plant_id"))
                     matched = next((a for a in assets if a["id"] in asset_ids), None)
                     series[series_id] = {"id": series_id, "name": matched["name"] if matched else parsed["title"],
                         "unit_id": row["unit"], "resolution": parsed["resolution"], "asset_ids": asset_ids,
@@ -286,6 +329,7 @@ def ingest_archive(archive_path, data_root, output_dir, assets):
                           "duplicate_files": sum(f["status"] == "duplicate" for f in manifest_files),
                           "unsupported_files": sum(f["status"] == "unsupported" for f in manifest_files),
                           "source_csv_files": len(parsed_files), "series": len(series),
+                          "unreadable_csv_files": sum(bool(f.get("error")) for f in parsed_files),
                           "linked_assets": len({asset for s in series.values() for asset in s["asset_ids"]}),
                           "daily_records": sum(s["records"] for s in series.values() if s["resolution"] == "daily"),
                           "monthly_records": sum(s["records"] for s in series.values() if s["resolution"] == "monthly"),

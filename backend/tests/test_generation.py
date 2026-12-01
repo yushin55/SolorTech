@@ -157,3 +157,41 @@ def test_registry_api_exposes_linked_records_and_checks_assumption(monkeypatch, 
         assert client.get("/api/solartech/generation/missing?year=2025").status_code == 404
         assert client.post(f"/api/solartech/generation/{series_id}/compare", json={"run_id": "run", "year": 2025}).status_code == 422
     repository.close()
+
+
+def test_team_csv_registry_and_preprocessed_generation_link_by_plant_id(tmp_path):
+    """팀 드라이브 형식: 설비정보 CSV(발전소ID·경사각 열 이름) + 전처리 발전실적(발전소ID, 0-1시 열)."""
+    import zipfile
+    from app import generation, solartech
+
+    fields = list(solartech.FIELDS)
+    header = ["발전소ID" if f == "발전소 ID" else "발전량 데이터 유무" if f == "발전량 유무" else "경사각 (˚)" if f == "설치각 (˚)" else f
+              for f in fields] + ["방위각 (˚)"]
+    def row(**values):
+        named = {"발전소ID": values.get("pid", ""), "통합 발전소명": values["name"], "원본 발전소명": values.get("orig", values["name"]),
+                 "위도": values.get("lat", ""), "경도": values.get("lon", ""), "전체 설치 용량 (kW)": values.get("kw", ""),
+                 "경사각 (˚)": "25", "모듈 출력용량 (W)": "400", "모듈 수": "10"}
+        return ",".join(str(named.get(h, "")) for h in header)
+    registry = tmp_path / "registry.csv"
+    registry.write_text("\n".join([",".join(header), row(pid=7, name="부산역 선상 주차장", lat=35.1, lon=129.0, kw=4),
+                                   row(name="덕소", orig="덕소(정)태양광"), row(name="덕소", orig="덕소(정) 제2태양광"),
+                                   row(name="합계", kw=99)]), encoding="utf-8-sig")
+    # 같은 이름(덕소)이 발전소ID 없이 두 번 나와도 원본 발전소명으로 구분되고, 합계 행은 건너뛴다.
+    result = solartech.read_workbook(registry)
+    assert result["summary"]["plants"] == 3 and result["summary"]["with_coordinates"] == 1
+    plant = next(a for a in result["assets"] if a["source_id"] == "7")
+    assert plant["tilt_deg"] == 25 and plant["capacity_kw"] == 4
+
+    hours = ",".join(f"{h}-{h + 1}시 발전량(kWh)" for h in range(24))
+    csv_text = (f"발전소ID,통합 발전소명,년월일,호기,설비용량(kW),총량(kWh),평균(kWh),{hours}\n"
+                f"7,부산역 선상 주차장,2025-06-01,1,4,12,0.5," + ",".join(["0"] * 11 + ["12"] + ["0"] * 12) + "\n")
+    archive = tmp_path / "gen.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("7_부산역 선상 주차장.csv", csv_text.encode("utf-8"))
+        z.writestr("안동소내.csv", "년월,안동소내 태양광_1\n2017-12,1797\n".encode("utf-8"))  # 지원하지 않는 형식은 건너뜀
+    out = generation.ingest_archive(archive, tmp_path / "raw", tmp_path / "out", result["assets"])
+    assert out["summary"]["linked_assets"] == 1 and out["summary"]["unreadable_csv_files"] == 1
+    series = out["series"][0]
+    assert series["asset_ids"] == [plant["id"]] and series["match_basis"] == "발전소ID 일치"
+    stored = generation.observations(series["id"], folder=tmp_path / "out")
+    assert stored[0]["value"] == 12 and stored[0]["hours"][11] == 12 and stored[0]["flags"] == []

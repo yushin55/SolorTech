@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
@@ -316,6 +317,8 @@ def create_app(repository=None, seed=None):
         return response
 
     origins = os.getenv("CORS_ORIGINS", "http://localhost:5174,http://127.0.0.1:5174,http://localhost:5173,http://127.0.0.1:5173").split(",")
+    # 설비정보·발전실적 목록(약 1MB JSON) 같은 큰 응답을 압축해 보낸다(작은 응답은 그대로).
+    app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=5)
     app.add_middleware(CORSMiddleware, allow_origins=[item.strip() for item in origins],
                        allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type"])
 

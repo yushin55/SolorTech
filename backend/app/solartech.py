@@ -1,9 +1,11 @@
-"""Read-only XLSX ingestion and explicit mapping into the review workflow.
+"""Read-only XLSX/CSV ingestion and explicit mapping into the review workflow.
 
 Workbook cells are data, never executable instructions. Generation filenames
 are references only; this importer does not create observations or train models.
 """
+import csv
 import hashlib
+import io
 import json
 import math
 import os
@@ -47,7 +49,7 @@ def numeric(value):
     if value is None or isinstance(value, bool):
         return None
     try:
-        number = float(value)
+        number = float(value.strip()) if isinstance(value, str) else float(value)
         return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None
@@ -62,14 +64,47 @@ def angle(value):
     return result if result is not None and 0 <= result <= 90 else None
 
 
-def read_workbook(path):
-    path = Path(path)
+# 팀 공유 드라이브 CSV(발전소_설비정보_인근관측소_매칭.csv)는 몇몇 열 이름이 엑셀과 다르다.
+ALIASES = {"발전소ID": "발전소 ID", "발전량 데이터 유무": "발전량 유무", "경사각 (˚)": "설치각 (˚)", "경사각 (°)": "설치각 (˚)",
+           "설치각 (°)": "설치각 (˚)"}
+SUMMARY_NAMES = {"합계", "소계", "계"}
+
+
+def _header(value):
+    name = re.sub(r"\s+", " ", str(clean(value) or "")).strip()
+    return ALIASES.get(name, name)
+
+
+def _sheets(path):
+    """(sheet title, header row, row iterator) for an .xlsx workbook or a UTF-8/CP949 .csv."""
+    if path.suffix.lower() == ".csv":
+        content = path.read_bytes()
+        for encoding in ("utf-8-sig", "cp949"):
+            try:
+                text = content.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            raise ValueError("CSV는 UTF-8 또는 CP949여야 합니다.")
+        rows = csv.reader(io.StringIO(text))
+        yield path.stem, next(rows, []), rows
+        return
     workbook = load_workbook(path, read_only=True, data_only=True)
-    assets = []
     try:
         for sheet in workbook:
             rows = sheet.iter_rows(values_only=True)
-            headers = [clean(v) for v in next(rows, ())]
+            yield sheet.title, next(rows, ()), rows
+    finally:
+        workbook.close()
+
+
+def read_workbook(path):
+    """Read the SolarTech equipment registry from an .xlsx workbook or the team's .csv export."""
+    path = Path(path)
+    assets = []
+    for title, header_row, rows in _sheets(path):
+            headers = [_header(v) for v in header_row]
             if "통합 발전소명" not in headers:
                 continue
             missing = set(FIELDS) - set(headers)
@@ -77,12 +112,18 @@ def read_workbook(path):
                 raise ValueError(f"필수 열이 없습니다: {', '.join(sorted(missing))}")
             for row_number, row in enumerate(rows, 2):
                 raw = {header: clean(value) for header, value in zip(headers, row) if header in FIELDS}
-                if not raw.get("통합 발전소명"):
+                for key in ("발전소 ID", "호기 ID"):  # CSV 숫자 "1"과 엑셀 1을 같게 본다.
+                    if isinstance(raw.get(key), float) and raw[key].is_integer():
+                        raw[key] = str(int(raw[key]))
+                    elif raw.get(key) is not None:
+                        raw[key] = str(raw[key])
+                if not raw.get("통합 발전소명") or raw["통합 발전소명"] in SUMMARY_NAMES:
                     continue
                 asset = {target: raw.get(source) for source, target in FIELDS.items()}
-                identity = json.dumps([sheet.title, asset["source_id"] or asset["name"], asset["unit_id"], asset["address"]], ensure_ascii=False)
+                identity = json.dumps([title, asset["source_id"] or asset["name"], asset["unit_id"], asset["address"]]
+                                      + ([asset["original_name"]] if not asset["source_id"] else []), ensure_ascii=False)
                 asset.update(id="solartech-" + hashlib.sha256(identity.encode()).hexdigest()[:20],
-                             source_sheet=sheet.title, source_row=row_number, raw=raw)
+                             source_sheet=title, source_row=row_number, raw=raw)
                 for key in ("capacity_kw", "module_count", "inverter_count", "latitude", "longitude"):
                     asset[key] = numeric(asset[key])
                 asset["module_power_w"] = numeric(asset["module_power_raw"])
@@ -113,8 +154,6 @@ def read_workbook(path):
                     issues.append("혼합 모듈 또는 출력 확인 필요")
                 asset["issues"] = issues
                 assets.append(asset)
-    finally:
-        workbook.close()
     if not assets:
         raise ValueError("발전소 정보가 있는 시트를 찾지 못했습니다.")
     if len({a["id"] for a in assets}) != len(assets):
@@ -138,6 +177,8 @@ def load_registry():
     from . import generation
     catalog = generation.catalog(DATA_PATH.parent)
     if catalog:
+        # 화면에는 연결된 실적 목록과 월별 합계만 쓴다. 파일별 가져오기 기록(수백 KB)은 매니페스트에만 둔다.
+        catalog = {key: value for key, value in catalog.items() if key not in ("files", "parsed_files")}
         result["generation_catalog"] = catalog
         for asset in result["assets"]:
             asset["generation_series_ids"] = [series["id"] for series in catalog["series"] if asset["id"] in series["asset_ids"]]
