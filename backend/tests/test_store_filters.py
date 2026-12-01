@@ -145,3 +145,19 @@ def test_project_workspace_duplicate_and_delete_without_seed(tmp_path, monkeypat
         assert repo.list_meta("runs", project_id=projects[0]["id"]) == []
         assert len(repo.list_meta("runs", project_id=projects[1]["id"])) == 1
         assert len(repo.list_meta("runs", project_id=clone["id"])) == 1
+
+
+def test_old_team_v1_designs_switch_to_v8_once(tmp_path):
+    from app.main import migrate_v8_default
+
+    repo = LocalRepository(tmp_path / "t.sqlite3")
+    repo.put("designs", {"id": "a", "project_id": "p", "equipment": {"energy_basis": "team", "module_count": 10}})
+    repo.put("designs", {"id": "b", "project_id": "p", "equipment": {"energy_basis": "calibrated"}})
+    migrate_v8_default(repo)
+    assert repo.get("designs", "a")["equipment"] == {"energy_basis": "v8", "module_count": 10}
+    assert repo.get("designs", "b")["equipment"]["energy_basis"] == "calibrated"
+    # 이후 사용자가 다시 팀 v1을 고르면 그대로 둔다(한 번만 바꾼다).
+    repo.put("designs", {"id": "a", "project_id": "p", "equipment": {"energy_basis": "team"}})
+    migrate_v8_default(repo)
+    assert repo.get("designs", "a")["equipment"]["energy_basis"] == "team"
+    repo.close()

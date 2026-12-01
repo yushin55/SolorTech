@@ -678,25 +678,6 @@ export default function MapView({
         .bindTooltip("전력 연결점 (접속 가능 여부 미확인)")
         .addTo(group);
     }
-    if (draft.length) {
-      const points = draft.map((p) => [p[1], p[0]] as L.LatLngTuple);
-      L.polyline([...points, ...(draft.length > 2 ? [points[0]] : [])], {
-        color: "#d97706",
-        weight: 2.5,
-        dashArray: "5 3",
-        interactive: false,
-      }).addTo(group);
-      points.forEach((p) =>
-        L.circleMarker(p, {
-          radius: 4,
-          color: "#fff",
-          weight: 1.5,
-          fillColor: "#d97706",
-          fillOpacity: 1,
-          interactive: false,
-        }).addTo(group),
-      );
-    }
     if (mode === "edit" && candidate.geometry)
       candidate.geometry.coordinates[0].slice(0, -1).forEach((p, i) => {
         const marker = L.marker([p[1], p[0]], {
@@ -723,7 +704,33 @@ export default function MapView({
     return () => {
       group.remove();
     };
-  }, [candidate, result, draft, mode, ready]);
+  }, [candidate, result, mode, ready]);
+  // 그리는 중인 경계: 후보지를 고르지 않은 첫 화면에서도 보여야 한다(새 후보지 경계 그리기).
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !ready || !draft.length) return;
+    const group = L.layerGroup().addTo(m);
+    const points = draft.map((p) => [p[1], p[0]] as L.LatLngTuple);
+    L.polyline([...points, ...(draft.length > 2 ? [points[0]] : [])], {
+      color: "#d97706",
+      weight: 2.5,
+      dashArray: "5 3",
+      interactive: false,
+    }).addTo(group);
+    points.forEach((p) =>
+      L.circleMarker(p, {
+        radius: 4,
+        color: "#fff",
+        weight: 1.5,
+        fillColor: "#d97706",
+        fillOpacity: 1,
+        interactive: false,
+      }).addTo(group),
+    );
+    return () => {
+      group.remove();
+    };
+  }, [draft, ready]);
   useEffect(() => {
     if (map.current)
       map.current.getContainer().style.cursor =

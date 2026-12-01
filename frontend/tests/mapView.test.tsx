@@ -355,6 +355,11 @@ describe("Leaflet runtime and geometry editing", () => {
       map.fire("click", { latlng: L.latLng(37.26, 127.02) });
       map.fire("click", { latlng: L.latLng(37.27, 127.01) });
     });
+    // 후보지가 없어도 그리는 중인 경계(점선·꼭짓점)가 지도에 보여야 한다.
+    const drawn: L.Layer[] = [];
+    map.eachLayer((layer) => { if (layer instanceof L.CircleMarker || (layer instanceof L.Polyline && !(layer instanceof L.Polygon))) drawn.push(layer); });
+    expect(drawn.filter((layer) => layer instanceof L.CircleMarker)).toHaveLength(3);
+    expect(drawn.some((layer) => layer instanceof L.Polyline && (layer as L.Polyline).options.dashArray === "5 3")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "경계 저장 (3)" }));
     await waitFor(() => expect(onAddCandidate).toHaveBeenCalledTimes(1));
     expect(onAddCandidate).toHaveBeenCalledWith({

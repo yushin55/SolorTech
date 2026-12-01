@@ -119,6 +119,23 @@ def migrate_v2(repo):
     repo.put("meta", {"id": "schema_v2", "created_at": now()})
 
 
+def migrate_v8_default(repo):
+    """팀이 v8 예측식을 쓰기로 정하기 전(기본값이 팀 v1이던 때) 만든 설계안을 한 번만 v8로 바꾼다.
+
+    운영실적 보정(calibrated)·물리 모델(physics)을 고른 설계안은 그대로 둔다. 바꾼 뒤에도
+    설계 조건에서 다시 팀 v1을 고를 수 있다.
+    """
+    if repo.get("meta", "v8_default"):
+        return
+    for design in repo.list("designs"):
+        equipment = design.get("equipment") or {}
+        if equipment.get("energy_basis") == "team":
+            design["equipment"] = {**equipment, "energy_basis": "v8"}
+            design["updated_at"] = now()
+            repo.put("designs", design)
+    repo.put("meta", {"id": "v8_default", "created_at": now()})
+
+
 def with_defaults(design):
     """Fill input fields added after a design was saved (e.g. PF 융자) with today's defaults for display."""
     base = defaults()
@@ -253,6 +270,7 @@ def create_app(repository=None, seed=None):
                 run.update(status="failed", error="서버 재시작으로 분석이 중단되었습니다. 다시 실행하세요.", updated_at=now())
                 repo.put("runs", run)
         migrate_v2(repo)
+        migrate_v8_default(repo)
         do_seed = seed if seed is not None else os.getenv("SEED_DEMO", "true").lower() == "true"
         if do_seed and not repo.get("meta", "kwater_seeded"):
             add_project(repo, {"name": "K-water 실적 기반 태양광 검토", "description": "OSM 수면 경계(예당저수지·탑정호)와 아산정수장 운영실적 재현 검토. 기상은 ERA5 재분석 관측 이력입니다.", "demo": True})

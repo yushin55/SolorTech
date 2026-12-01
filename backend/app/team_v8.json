@@ -20,7 +20,7 @@
     "forecast_weather_validated": false
   },
   "source": "SolarTech_시간별일사량_각도환산_LOSO_1127.ipynb · solartech_pv_forecast.py (11/30)",
-  "weather_source": "기상청 기상자료개방포털 종관기상관측(ASOS) 일자료, 33개 관측소 (공공누리 출처표시)",
+  "weather_source": "기상청 기상자료개방포털 종관기상관측(ASOS) 일자료, 96개 관측소 중 일사 자료가 있는 88곳 (공공누리 출처표시)",
   "limits": [
     "월 오차 13.7%는 실제 관측 기상으로 검증한 값입니다. 미래 기상으로 예측했을 때의 오차는 아직 검증 전입니다.",
     "가장 가까운 기상청 관측소 중 같은 달 자료가 10년 이상인 곳을 씁니다. 관측소가 40km 이상 떨어질 수 있습니다.",
