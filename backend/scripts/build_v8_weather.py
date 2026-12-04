@@ -14,6 +14,7 @@ Usage:
 """
 
 import sys
+import re
 import unicodedata
 from pathlib import Path
 
@@ -31,8 +32,9 @@ def sources(root):
     zips = sorted(path for path in root.rglob("*.zip") if "관측소" in named(path))
     folders = sorted(path for path in root.rglob("v8") if path.is_dir())
     # 기간을 이어 붙이는 추가 자료(예: 추가ASOS_33곳_20260701_20261130.csv)는 맨 뒤에 둬 겹치는 날에 우선한다.
+    # 이름에 ASOS와 '시작일_종료일'(8자리_8자리)이 함께 있는 일자료 CSV만 받는다(평년값·시간자료·검토표 제외).
     extra = sorted(path for path in root.rglob("*.csv")
-                   if ("ASOS" in named(path) or "관측소" in named(path)) and "v8" not in path.parts)
+                   if "ASOS" in named(path) and re.search(r"\d{8}_\d{8}", named(path)) and "v8" not in path.parts)
     return zips + folders + extra
 
 
