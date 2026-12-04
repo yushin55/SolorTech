@@ -189,7 +189,13 @@ def run_analysis(snapshot):
     warnings += site_warnings
     module_spec = catalog.MODULES.get(equipment.get("module_preset"))
     if module_spec:
-        warnings += [equipment["electrical_source"], "선택 모듈의 무게·허용하중·수상 적용성은 제공 표에서 미확인입니다."]
+        if module_spec.get("missing_electrical"):
+            warnings.append(equipment["electrical_source"])
+        warnings += module_spec.get("warnings", [])
+        if floating and module_spec.get("floating") == "unsuitable":
+            warnings.append(f"{module_spec['series']}는 수상용이 아닌 일반(지상·지붕)용 모듈입니다. {module_spec.get('floating_note', '')}".strip())
+        elif floating and module_spec.get("floating") == "unconfirmed":
+            warnings.append(f"{module_spec['series']} 수상 적용성: {module_spec.get('floating_note', '제조사 확인 필요')}")
     equipment["albedo"] = .06 if floating else .2
 
     # ② 부지면적·기자재 → 설치 용량
@@ -372,9 +378,12 @@ def run_analysis(snapshot):
         "필요 판매단가 = 유출 현재가치 ÷ 할인 판매전력량 (B/C = 1이 되는 단가). 입찰가 결정이 아닌 후보지 비교용입니다.",
         distance_basis,
     ]
-    if module_spec:
+    if module_spec and module_spec.get("missing_electrical"):
         assumptions.append(equipment["electrical_source"] + " · 계산 입력 " +
                            ", ".join(f"{key}={equipment[key]}" for key in module_spec["missing_electrical"]))
+    elif module_spec and module_spec.get("vmp_temp_coeff_estimated"):
+        assumptions.append(f"{module_spec['series']} Vmp 온도계수 {module_spec['vmp_temp_coeff_pct']} %/°C는 원문에 없어 "
+                           "'Pmax 계수 − Isc 계수'로 추정한 값입니다(스트링 최소 직렬 수 계산).")
     inverter_spec = catalog.INVERTERS.get(equipment.get("inverter_model"))
     if inverter_spec:
         assumptions.append(f"{inverter_spec['model']} 유로효율 미확인: 계산용 효율 {equipment['inverter_efficiency'] * 100:g}%는 사용자 입력 가정입니다. 인증서 97.61%와 구분합니다.")

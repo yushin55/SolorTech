@@ -3961,3 +3961,6 @@ strong.negative {
 @media (max-width: 800px) {
   .summary-resizer { display: none; }
 }
+
+/* 입지 판정: 미판정(데이터 미연결·호출 실패) — 회색 점선, 종합 판정에서 제외 */
+.grade-UNJUDGED .grade-chip { background: transparent; color: #64748b; border: 1px dashed #94a3b8; }

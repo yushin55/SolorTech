@@ -457,6 +457,34 @@ function ModulePicker({
               {preset.thickness_mm != null && <> · 두께 {preset.thickness_mm} mm</>}
             </dd>
           </div>
+          {preset.vmp_v != null && preset.voc_v != null && <div>
+            <dt>Vmp / Voc (STC)</dt>
+            <dd>{preset.vmp_v} V / {preset.voc_v} V{preset.imp_a != null && preset.isc_a != null && <> · Imp {preset.imp_a} A / Isc {preset.isc_a} A</>}</dd>
+          </div>}
+          {preset.voltage_temp_coeff_pct != null && <div>
+            <dt>온도계수</dt>
+            <dd>
+              Voc {num(preset.voltage_temp_coeff_pct, 3)} %/°C
+              {preset.gamma_pdc != null && <> · Pmax {num(preset.gamma_pdc * 100, 3)} %/°C</>}
+              {preset.vmp_temp_coeff_pct != null && <> · Vmp {num(preset.vmp_temp_coeff_pct, 2)} %/°C{preset.vmp_temp_coeff_estimated ? " (추정)" : ""}</>}
+            </dd>
+          </div>}
+          {preset.efficiency_pct != null && <div><dt>모듈 효율</dt><dd>{preset.efficiency_pct}%</dd></div>}
+          {preset.weight_kg != null && <div><dt>무게</dt><dd>{preset.weight_kg} kg</dd></div>}
+          {preset.front_load_pa != null && <div>
+            <dt>허용하중</dt>
+            <dd>전면(설하중) {num(preset.front_load_pa, 0)} Pa · 후면(풍하중) {preset.rear_load_pa != null ? `${num(preset.rear_load_pa, 0)} Pa` : "미표기"}</dd>
+          </div>}
+          {preset.max_system_voltage_v != null && <div>
+            <dt>최대 시스템 전압</dt>
+            <dd>{num(preset.max_system_voltage_v, 0)} V{preset.max_series_fuse_a != null && <> · 직렬 퓨즈 {preset.max_series_fuse_a} A</>}</dd>
+          </div>}
+          {preset.bifaciality_pct != null && <div className="wide"><dt>양면성 계수</dt><dd>{preset.bifaciality_pct}% <small>({preset.bifaciality_note})</small></dd></div>}
+          {preset.floating && <div className="wide">
+            <dt>수상 적용성</dt>
+            <dd>{{ suitable: "수상 적용 가능(제조사 표기)", unsuitable: "수상 적용 불가 · 지상·지붕용", unconfirmed: "수상은 제조사 확인 필요" }[preset.floating]}
+              {preset.floating_note && <small> — {preset.floating_note}</small>}</dd>
+          </div>}
           <div>
             <dt>단가</dt>
             <dd>
@@ -483,6 +511,8 @@ function ModulePicker({
           onChange={(k, v) => onChange({ ...eq, [k]: v })}
         />
       )}
+      {preset?.discontinued && <p className="inline-warning">단종 모델: {preset.discontinued}</p>}
+      {preset?.warnings?.filter((w) => !preset.discontinued || !w.startsWith("단종")).map((w) => <p className="inline-warning" key={w}>{w}</p>)}
       {preset?.missing_electrical?.length ? <>
         <p className="inline-warning">Vmp·Voc·전압 온도계수{preset.gamma_pdc == null ? "·출력 온도계수" : ""} 미제공: 아래 고급 입력의 값은 계산 가정입니다. 이 제품의 확인된 제원과 구분해 수정하세요. 무게·허용하중·수상 적용성도 미확인입니다.</p>
         {preset.gamma_pdc != null && <p className="hint">제공된 출력 온도계수: {num(preset.gamma_pdc * 100, 3)} %/°C</p>}
@@ -507,13 +537,19 @@ function InverterPicker({ equipment, inverters, onChange }: {
       <dl className="module-spec">
         <div><dt>정격 출력</dt><dd>{selected.rating || `${selected.kw} kW`}</dd></div>
         <div><dt>MPPT / DC 입력</dt><dd>{selected.mppt} / {selected.channels}채널 · 외부 접속반 필요</dd></div>
-        <div><dt>최대 / 유로효율</dt><dd>{selected.max_efficiency_pct}% {selected.max_efficiency_qualifier} / 유로효율 미확인</dd></div>
+        <div><dt>최대 / 유로효율</dt><dd>{selected.max_efficiency_pct}% {selected.max_efficiency_qualifier} / {selected.euro_efficiency_pct != null ? `${selected.euro_efficiency_pct}%` : "유로효율 미확인"}</dd></div>
+        {selected.power_factor != null && <div><dt>역률</dt><dd>{selected.power_factor} 이상 (보수값)</dd></div>}
         <div><dt>인증서 효율</dt><dd>{selected.certified_efficiency_pct}% (유로효율로 사용 안 함)</dd></div>
         <div><dt>최대 DC 전압</dt><dd>{num(selected.max_dc_voltage_v)} V</dd></div>
         <div><dt>MPPT 동작 / 정격출력</dt><dd>{selected.mppt_min_v}~{selected.mppt_max_v} V / {selected.full_power_mppt_min_v}~{selected.mppt_max_v} V</dd></div>
         <div><dt>기동 / 정격 DC 전압</dt><dd>{selected.startup_voltage_v} / {selected.nominal_dc_voltage_v} V</dd></div>
         <div><dt>최대 입력 / 단락전류</dt><dd>{selected.max_input_current_a} / {selected.max_short_circuit_current_a} A (MPPT당)</dd></div>
-        <div><dt>최대 DC 입력전력</dt><dd>{num(selected.max_dc_input_power_w)} W · 허용 어레이 kWp 미확인</dd></div>
+        <div><dt>최대 DC 입력전력</dt><dd>{num(selected.max_dc_input_power_w)} W · 허용 어레이 kWp 미확인{selected.recommended_max_pv_kwp ? ` (확인 전 대당 ${selected.recommended_max_pv_kwp} kWp 이하 권장)` : ""}</dd></div>
+        {selected.voc_limit_at_10c_v != null && <div><dt>직렬 개방전압 규칙</dt><dd>10 °C 이상에서 {num(selected.voc_limit_at_10c_v)} V 이하 (매뉴얼 p.29)</dd></div>}
+        {selected.input_breaker_a != null && <div><dt>입력 / 출력 차단용량</dt><dd>{selected.input_breaker_a} A / {selected.output_breaker_a} A</dd></div>}
+        {selected.protection && <div><dt>보호등급 · 사용온도</dt><dd>{selected.protection}{selected.operating_temp_c && ` · ${selected.operating_temp_c} °C`}</dd></div>}
+        {selected.warranty && <div><dt>품질보증</dt><dd>{selected.warranty}</dd></div>}
+        {selected.ks_certificate && <div className="wide"><dt>KS 인증</dt><dd>{selected.ks_certificate}</dd></div>}
         <div><dt>최대 AC 전류</dt><dd>{selected.max_ac_current_a} A</dd></div>
         <div><dt>크기 / 무게</dt><dd>{selected.size_mm} mm / {selected.weight_kg} kg</dd></div>
         <div><dt>단가 (가정)</dt><dd>{num(selected.unit_cost)}원/대</dd></div>

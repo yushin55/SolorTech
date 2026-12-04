@@ -1,13 +1,14 @@
 """토지이용계획(용도지역·지구) 판정 — VWorld 토지이용계획속성조회 결과를 매칭표로.
 
-규칙은 ``landuse_rules.json`` (혜민 정리, 법령정리 25판 기준 매칭표)를 그대로 따른다.
+규칙은 ``landuse_rules.json`` (혜민 정리, 법령정리 35판 기준 매칭표 K01~K113)를 그대로 따른다.
 
 1. 한 필지에 지역·지구 하나당 한 줄이 온다. 모든 줄을 판정한다.
 2. 용도지역지구명(prposAreaDstrcCodeNm)에 키워드가 들어 있으면 그 판정. 여러 개가
    걸리면 가장 긴 키워드 하나만 (예: 습지주변관리지역 → K24, 관리지역 K60 아님).
 3. 저촉여부(cnflcAt) 1 포함·2 저촉 → 판정 그대로, 3 접함 → INFO "경계에 접함".
 4. 대표 판정은 가장 엄격한 것: BLOCK > COND > CONSULT > CHECK > INFO > PASS.
-5. 매칭표에 없는 이름은 이름 그대로 CHECK. '무관' 데이터셋 이름은 숨긴다.
+5. 매칭표에 없는 이름은 이름 그대로 CHECK. '무관' 데이터셋 이름과 메모가 "태양광 무관"인 키워드
+   (K63·K64·K72~K75 등)는 대표 판정에서 빼고 숨긴다.
 6. '계산용'은 판정이 아니라 면적 한도 계산용 값(PASS로 취급, 화면에는 표시).
 """
 
@@ -27,7 +28,7 @@ ROAD = re.compile(r"^(광로|대로|중로|소로)\s*\d")
 # 용도지역지구코드: UQS=교통시설(도로·철도…), UQT=공간시설(광장·공원…) — 도시·군계획시설 → K50
 FACILITY_CODES = ("UQS", "UQT")
 # PDF 항목 → 입지 판정 항목 번호
-ITEM_OF = {"2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "10": 10, "10-B": 10, "11": 11, "부록 A": 7, "부록 D": 2}
+ITEM_OF = {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "10": 10, "10-B": 10, "11": 11, "부록 A": 7, "부록 D": 2}
 MILITARY = ("군사", "비행안전", "대공방어")
 # '무관' 데이터셋이 데이터셋 이름과 다른 구역 이름으로 보내는 것 (수도권정비권역 → 과밀억제권역 등)
 HIDDEN_NAMES = {"과밀억제권역", "성장관리권역", "자연보전권역", "대기관리권역", "상대보호구역", "절대보호구역",
@@ -86,6 +87,8 @@ def judge_row(row):
     rule = match(name, row.get("prposAreaDstrcCode"))
     if rule is None and _plain(name) in hidden:
         return None
+    if rule is not None and "태양광 무관" in (rule.get("note") or ""):
+        return None  # 사용법 5: 태양광과 무관한 구역은 대표 판정에서 빼고 숨긴다
     contact = str(row.get("cnflcAt") or "").strip()
     relation = {"1": "포함", "2": "저촉", "3": "접함"}.get(contact, row.get("cnflcAtNm") or "")
     if rule is None:
@@ -96,6 +99,12 @@ def judge_row(row):
         grade, code, note, pdf_item = rule["grade"], rule["code"], rule["note"], rule["pdf_item"]
         if code == "K43" and "핵심" in name:
             grade = "BLOCK"
+        if code in ("K68", "K113") and re.search(r"제?1구역", name) and not re.search(r"제?1[0-9]구역", name):
+            grade = "BLOCK"  # 비행안전구역 제1구역
+        if code == "K93" and "군용통신" in name:
+            grade = "BLOCK"  # 군용통신 제한보호구역(관할부대장 허가 시 예외)
+        if code == "K109" and contact == "3":
+            return None  # 영농여건불리농지 '접함'은 숨김(35판)
     calc = grade == "계산용"
     effective = "PASS" if calc else grade
     if contact == "3" and not calc:

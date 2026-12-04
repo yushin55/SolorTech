@@ -530,6 +530,14 @@ export type CatalogInverter = {
   ac_voltage_v?: number;
   ac_frequency_hz?: number;
   max_ac_current_a?: number;
+  power_factor?: number;
+  voc_limit_at_10c_v?: number;
+  input_breaker_a?: number;
+  output_breaker_a?: number;
+  recommended_max_pv_kwp?: number;
+  protection?: string;
+  operating_temp_c?: string;
+  ks_certificate?: string;
   warnings?: string[];
 };
 export type Catalog = {
@@ -557,9 +565,33 @@ export type Catalog = {
     voc_v?: number;
     voltage_temp_coeff_pct?: number;
     gamma_pdc?: number;
+    series?: string;
+    short_label?: string;
+    price_basis?: string;
+    imp_a?: number;
+    isc_a?: number;
+    isc_temp_coeff_pct?: number;
+    vmp_temp_coeff_pct?: number;
+    vmp_temp_coeff_estimated?: boolean;
+    efficiency_pct?: number;
+    weight_kg?: number;
+    front_load_pa?: number | null;
+    rear_load_pa?: number | null;
+    max_system_voltage_v?: number;
+    max_series_fuse_a?: number;
+    nmot_c?: string;
+    bifaciality_pct?: number;
+    bifaciality_note?: string;
+    /** suitable: 수상 전용·가능, unsuitable: 지상·지붕용, unconfirmed: 제조사 확인 필요 */
+    floating?: "suitable" | "unsuitable" | "unconfirmed";
+    floating_note?: string;
+    discontinued?: string;
+    source_verified?: boolean;
+    warnings?: string[];
   }[];
   guideline: string;
 };
+export type CatalogModule = Catalog["modules"][number];
 export type WaterBody = {
   id: string;
   data_source?: string;

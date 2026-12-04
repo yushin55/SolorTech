@@ -1,6 +1,6 @@
 """태양광 입지 1차 판정 (항목 1~12).
 
-Rules follow the team's 「태양광 입지판정 법령정리 웹개발용」 25판 (2026-11-27). Every
+Rules follow the team's 「태양광 입지판정 법령정리 웹개발용」 35판 (2026-12-04; 조례값 부록 A는 25판). Every
 result is a *1차 검토 결과*: data that is missing or not yet connected is reported
 as CHECK, never as PASS. Grades: BLOCK > COND > CONSULT > CHECK > PASS (INFO is
 shown but never decides the overall result).
@@ -12,7 +12,8 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
@@ -23,13 +24,66 @@ from shapely.ops import transform
 from . import geocoding, landuse, lawapi, regulations, roofprints, siting_ordinances, vworld
 
 logger = logging.getLogger(__name__)
-RANK = {"BLOCK": 5, "COND": 4, "CONSULT": 3, "CHECK": 2, "PASS": 1, "INFO": 0}
+# UNJUDGED(미판정, 26판): 데이터 미연결·호출 실패. 회색으로 따로 세고 종합 판정 순서에서 뺀다.
+RANK = {"BLOCK": 5, "COND": 4, "CONSULT": 3, "CHECK": 2, "PASS": 1, "INFO": 0, "UNJUDGED": -1}
 LABELS = {"BLOCK": "설치 불가", "COND": "조건부 가능", "CONSULT": "기관 협의·심의 필요",
-          "CHECK": "조례·현장 확인 필요", "INFO": "참고", "PASS": "문제 없음"}
+          "CHECK": "조례·현장 확인 필요", "INFO": "참고", "PASS": "문제 없음", "UNJUDGED": "미판정"}
+NO_LAND_USE = "토지이용계획(VWorld)을 받지 못해 판정하지 않았습니다(미판정)."
 DISCLAIMER = ("1차 검토 결과입니다. 개발행위허가 등은 허가권자의 재량 판단이 들어가므로 최종 허가 여부는 "
               "해당 시·군 사전협의로 확인해야 합니다. 법률 자문이 아닙니다.")
-AS_OF = "2026-11-23"
-SOURCE = siting_ordinances.SOURCE
+AS_OF = "2026-12-04"
+SOURCE = "태양광 입지판정 법령정리(웹개발용) 35판 · 2026-12-04 · 매칭표 K01~K113 / 조례값: " + siting_ordinances.SOURCE
+
+# 34판: 허가권자를 실제 기관 이름으로. PNU 앞 2자리(시·도 코드) 또는 역지오코딩 시·도 이름으로 정한다.
+SIDO_BY_CODE = {"11": "서울특별시", "26": "부산광역시", "27": "대구광역시", "28": "인천광역시", "29": "광주광역시",
+                "30": "대전광역시", "31": "울산광역시", "36": "세종특별자치시", "41": "경기도", "42": "강원특별자치도",
+                "51": "강원특별자치도", "43": "충청북도", "44": "충청남도", "45": "전북특별자치도", "52": "전북특별자치도",
+                "46": "전라남도", "47": "경상북도", "48": "경상남도", "50": "제주특별자치도"}
+
+
+def governor(province=None, pnu=None):
+    """발전사업 허가권자(3,000 kW 이하) 기관 이름: '충청북도지사', '부산광역시장', '전남광주통합특별시장' …"""
+    name = SIDO_BY_CODE.get(str(pnu or "")[:2]) or (province or "").strip()
+    if not name:
+        return None
+    if name.startswith(("광주", "전라남", "전남")):
+        return "전남광주통합특별시장"
+    if name in ("강원도",):
+        name = "강원특별자치도"
+    if name in ("전라북도",):
+        name = "전북특별자치도"
+    if name.endswith("시"):
+        return name + "장"
+    if name.endswith("도"):
+        return name + "지사"
+    return name
+
+
+def permit_item(capacity_kw, province=None, pnu=None):
+    """항목 9 발전사업허가 (34판): 실제 기관 이름, 3,000 kW 이하 위임 근거, 전남광주 2만 kW 특례."""
+    who = governor(province, pnu)
+    sido = f"{who}" if who else "시·도지사"
+    notice = (" 허가 신청 전 일간신문 또는 시·군·구 홈페이지에 사업 명칭·위치·설비용량 등을 공고해 주민 의견을 받아야 합니다"
+              "(환경영향평가 대상은 14일 전, 소규모 환경영향평가 대상 등은 7일 전).")
+    basis = [law("전기사업법", "제7조"), law("전기사업법", "제98조"), law("전기사업법시행령", "제62조"),
+             law("전기사업법시행령", "제4조의2")]
+    special = who == "전남광주통합특별시장"
+    if not capacity_kw:
+        text = (f"3,000 kW 이하는 {sido}, 3,000 kW 초과는 기후에너지환경부장관(전기위원회)이 허가합니다."
+                + (" 전남·광주 지역은 2만 kW 이하 태양광을 전남광주통합특별시장이 허가합니다." if special else "")
+                + " 설비용량을 입력하면 해당 허가권자를 표시합니다." + notice)
+        return item(9, "발전사업허가·주민 의견수렴", "INFO", text, basis)
+    if special and capacity_kw <= 20000:
+        target = "전남광주통합특별시장(재생에너지 발전사업 심의위원회 심의)"
+        text = f"설비용량 {capacity_kw:,.0f} kW는 전남광주통합특별시장의 발전사업허가 대상입니다(2만 kW 이하 태양광 특례)."
+    elif capacity_kw <= 3000:
+        target = sido
+        text = (f"설비용량 {capacity_kw:,.0f} kW는 {sido}의 발전사업허가 대상입니다"
+                "(시·군에 재위임된 경우 해당 시장·군수).")
+    else:
+        target = "기후에너지환경부장관(전기위원회 심의)"
+        text = f"설비용량 {capacity_kw:,.0f} kW는 3,000 kW를 넘어 기후에너지환경부장관(전기위원회 심의)의 발전사업허가 대상입니다."
+    return item(9, "발전사업허가·주민 의견수렴", "INFO", text + notice, basis, submit_to=target)
 REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 _to_5186 = Transformer.from_crs("EPSG:4326", "EPSG:5186", always_xy=True).transform
@@ -259,7 +313,7 @@ def slope_item(site, ordinance, site_type):
                     manual=["측량 기반 평균경사도조사서"])
     limit = ordinance and ordinance.get("slope_limit_deg")
     data = [f"Copernicus DEM 90m(Open-Meteo 고도 API) · 표본 {samples}점 · 참고치"]
-    manual = ["측량 기반 평균경사도조사서(허가 판단 기준)", "지목(임야·산지 여부) — VWorld 연결 전"]
+    manual = ["측량 기반 평균경사도조사서(허가 판단 기준)", "지목(임야·산지 여부)"]
     text = f"DEM 평균경사도 약 {mean:.1f}°(최대 {steepest:.1f}°)"
     if limit and mean >= limit:
         return item(8, "경사도·지형", "BLOCK", f"{text} — {ordinance['name']} 일반 개발행위허가 기준 {limit:g}° 이상입니다. "
@@ -325,13 +379,16 @@ def _apply_land_use(items, land, floating):
 
     def escalate(number, rows, none_text=None):
         row = by_id[number]
+        if rows and row["result"] == "UNJUDGED":
+            row["reason"] = row["reason"].replace(NO_LAND_USE, "").strip()
         if rows:
             worst = max((zone["result"] for zone in rows), key=RANK.get)
             row["result"] = _stricter(row["result"], worst)
             row["reason"] += f" 토지이용계획: {describe(rows)}."
             notes = [f"{zone['name']}: {zone['note']}" for zone in rows if zone.get("note")]
             row["conditions_to_pass"] = list(dict.fromkeys(row["conditions_to_pass"] + notes))
-        elif none_text and row["result"] == "CHECK":
+        elif none_text and row["result"] in ("CHECK", "UNJUDGED", "PASS"):
+            # 전국 자료(VWorld)로 판정했으면 지역 자료 문장(경기 레이어)은 빼서 혼동을 막는다(26판 0-1-1).
             row["result"], row["reason"] = "PASS", none_text
             row["needs_manual_check"] = []
         row["label"] = LABELS[row["result"]]
@@ -348,20 +405,35 @@ def _apply_land_use(items, land, floating):
                          + (" 임야가 있으면 산지관리법 기준(평균경사 15° 이하 등)을 따릅니다." if "임" in categories else ""))
         row["data_sources"] = list(dict.fromkeys(row["data_sources"] + [vworld.SOURCE]))
         row["needs_manual_check"] = ["소유자·사용권(등기)"]
+        row["result"] = _stricter("CHECK", row["result"]) if row["result"] != "UNJUDGED" else "CHECK"
+        row["label"] = LABELS[row["result"]]
     unmatched = [zone for zone in zones if zone["item"] is None and zone["result"] != "PASS"]
     escalate(2, landuse.for_item(land, 2) + unmatched, "토지이용계획(VWorld)에 보호지역 표시가 없습니다.")
     military = landuse.for_item(land, 3)
     if military:
+        if by_id[3]["result"] == "UNJUDGED":
+            by_id[3]["result"], by_id[3]["reason"] = "CHECK", ""
         escalate(3, military)
     else:
+        by_id[3]["result"], by_id[3]["label"] = "CHECK", LABELS["CHECK"]
         by_id[3]["reason"] = ("토지이용계획(VWorld)에 군사 관련 구역 표시는 없습니다. 군사기지·비행안전구역은 공개 제한 자료라 "
                               "빠질 수 있어 토지이용계획확인서로 확인하세요.")
+        by_id[3]["data_sources"] = list(dict.fromkeys(by_id[3]["data_sources"] + [vworld.SOURCE]))
     escalate(4, landuse.for_item(land, 4), "토지이용계획(VWorld)에 개발행위허가 제한·지구단위계획 표시가 없습니다.")
     water = landuse.for_item(land, 5)
     if any(zone["code"] == "K06" and zone["result"] == "BLOCK" for zone in water):
         by_id[5]["data_sources"] = list(dict.fromkeys(by_id[5]["data_sources"] + [vworld.SOURCE]))
         water = [zone for zone in water if zone["code"] != "K06"]  # 항목 5 본문이 이미 상수원보호구역 판정
     escalate(5, water, "토지이용계획(VWorld)에 상수원보호구역·수변구역 표시가 없습니다.")
+    # 10 개발행위허가·산지·농지: VWorld로 지목·용도지역을 받았으니 '연결 전' 대신 실제 근거로 안내
+    if not floating and by_id[10]["result"] == "UNJUDGED":
+        categories = sorted({p["category"] for p in parcels if p.get("category")})
+        zoning_names = [zone["name"] for zone in zones if zone["grade"] == "계산용"]
+        by_id[10].update(result="CHECK", reason=(
+            f"지목 {', '.join(categories) or '미확인'}" + (f" · 용도지역 {', '.join(zoning_names)}" if zoning_names else "")
+            + " 기준으로 개발행위허가(국토계획법), 농지 타용도 일시사용(농지법), 산지일시사용(준보전산지) 중 허가 경로가 정해집니다."),
+            needs_manual_check=["용도지역별 개발행위 규모 한도(조례)"])
+        by_id[10]["data_sources"] = list(dict.fromkeys(by_id[10]["data_sources"] + [vworld.SOURCE]))
     for number in (6, 7, 8, 10, 11):
         escalate(number, landuse.for_item(land, number))
     # 8 경사도: VWorld 지목으로 임야(산지) 여부를 정한다 — "VWorld 연결 전" 수동 확인 안내를 바꾼다.
@@ -381,7 +453,10 @@ def _apply_land_use(items, land, floating):
     zoning = [zone["name"] for zone in zones if zone["grade"] == "계산용"]
     if zoning:
         for number in (10, 11):
-            by_id[number]["reason"] += f" 용도지역: {', '.join(zoning)}."
+            if "용도지역" not in by_id[number]["reason"]:
+                by_id[number]["reason"] += f" 용도지역: {', '.join(zoning)}."
+    for row in items:
+        row["label"] = LABELS[row["result"]]
 
 
 def review(target, site_type="floating", capacity_kw=None, project=None):
@@ -406,10 +481,9 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     items = []
 
     # 1 지목
-    items.append(item(1, "지목·소유·사용권", "INFO" if floating else "CHECK",
+    items.append(item(1, "지목·소유·사용권", "INFO" if floating else "UNJUDGED",
                       "수면 유형(하천구역·댐·농업용 저수지·공유수면)에 따라 사용권 확보 경로가 다릅니다(항목 6)." if floating else
-                      "지목(전·답·임야 등)에 따라 농지전용·산지일시사용 등 허가 경로가 갈립니다. "
-                      "연속지적도(VWorld) 연결 전이라 자동 판정하지 않았습니다.",
+                      "지목(전·답·임야 등)에 따라 농지전용·산지일시사용 등 허가 경로가 갈립니다. " + NO_LAND_USE,
                       [law("공간정보의구축및관리등에관한법률", "제67조")],
                       manual=[] if floating else ["필지 지목·소유자(토지이음·등기)"]))
     # 2 보호지역 (경기 레이어)
@@ -421,15 +495,13 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
         items.append(item(2, "보호지역", "PASS", "경기기후플랫폼 규제 레이어와 겹치지 않습니다.", data=[regulations.SOURCE],
                           manual=["토지이용계획확인서(전국 공통 확인)"]))
     else:
-        reason = {"outside": "경기도 밖이라 규제 레이어 자료가 없습니다.",
-                  "unconfigured": "경기 규제 레이어 인증키 연결 전입니다."}.get(gg.get("status"), "규제 레이어를 확인하지 못했습니다.")
-        items.append(item(2, "보호지역", "CHECK", reason + " 토지이용계획확인서로 보호구역 여부를 확인하세요.",
+        items.append(item(2, "보호지역", "UNJUDGED", NO_LAND_USE + " 토지이용계획확인서로 보호구역 여부를 확인하세요.",
                           manual=["토지이용계획확인서(토지이음)"]))
     # 3·4 군사·개발행위허가 제한 (VWorld)
-    items.append(item(3, "군사시설보호구역·비행안전구역", "CHECK", "VWorld 토지이용계획 연결 전이라 자동 판정하지 않았습니다. "
+    items.append(item(3, "군사시설보호구역·비행안전구역", "UNJUDGED", NO_LAND_USE + " "
                       "구역 안이면 군 협의, 일부 구역은 불가입니다.", [law("군사기지및군사시설보호법", "제13조")],
                       manual=["토지이용계획확인서 군사시설보호구역 표시"]))
-    items.append(item(4, "개발행위허가 제한구역", "CHECK", "VWorld 연결 전이라 자동 판정하지 않았습니다. 지정 기간 중이면 불가입니다.",
+    items.append(item(4, "개발행위허가 제한구역", "UNJUDGED", NO_LAND_USE + " 지정 기간 중이면 불가입니다.",
                       [law("국토의계획및이용에관한법률", "제63조")], manual=["토지이음 개발행위허가 제한 고시"]))
     # 5 상수원보호구역
     if water_source:
@@ -448,7 +520,7 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     elif gg_known:
         items.append(item(5, "상수원보호구역", "PASS", "경기 상수원보호구역 레이어와 겹치지 않습니다.", data=[regulations.SOURCE]))
     else:
-        items.append(item(5, "상수원보호구역", "CHECK", "상수원보호구역 레이어(VWorld LT_C_UM710) 연결 전입니다.",
+        items.append(item(5, "상수원보호구역", "UNJUDGED", NO_LAND_USE,
                           [law("수도법", "제7조")], manual=["토지이용계획확인서 상수원보호구역 표시"]))
     # 6 하천·수면
     if floating:
@@ -471,21 +543,14 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     items.append(setback_item(site, ordinance, site_type, project))
     # 8 경사도
     items.append(slope_item(site, ordinance, site_type))
-    # 9 발전사업 허가
-    if capacity_kw:
-        who = ("기후에너지환경부장관(전기위원회 심의)" if capacity_kw > 3000 else "시·도지사(일부 시·군·구 재위임)")
-        if province == "전라남도" and capacity_kw <= 20000:
-            who = "전남광주통합특별시장(재생에너지 발전사업 심의위원회)"
-        items.append(item(9, "발전사업허가·주민 의견수렴", "INFO", f"설비용량 {capacity_kw:,.0f} kW → 허가권자: {who}. "
-                          "허가 전 일간신문·시·군 홈페이지에 사업 내용을 공고해 주민 의견을 받아야 합니다.",
-                          [law("전기사업법", "제7조"), law("전기사업법시행령", "제4조의2")], submit_to=who))
-    else:
-        items.append(item(9, "발전사업허가·주민 의견수렴", "INFO", "설비용량을 입력하면 허가권자를 안내합니다.", [law("전기사업법", "제7조")]))
+    # 9 발전사업 허가 (34판: 실제 기관 이름; 필지 PNU가 오면 그것으로 시·도를 정한다)
+    first_pnu = next((p.get("pnu") for p in land.get("parcels", []) if p.get("pnu")), None)
+    items.append(permit_item(capacity_kw, province, first_pnu))
     # 10 개발행위허가·농지·산지
-    items.append(item(10, "개발행위허가·산지·농지", "INFO" if floating else "CHECK",
+    items.append(item(10, "개발행위허가·산지·농지", "INFO" if floating else "UNJUDGED",
                       "수상은 점용·사용허가 경로를 따릅니다." if floating else
                       "지목·용도지역별로 개발행위허가, 농지 타용도 일시사용, 산지일시사용(준보전산지) 중 경로가 정해집니다. "
-                      "VWorld 연결 전이라 자동 판정하지 않았습니다.",
+                      + NO_LAND_USE,
                       [law("국토의계획및이용에관한법률", "제56조"), law("산지관리법", "제15조의2"), law("농지법", "제36조")],
                       manual=[] if floating else ["지목·용도지역(토지이용계획확인서)"]))
     # 11 환경영향평가
@@ -508,20 +573,23 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
         items.append(item(11, "환경영향평가", "PASS", f"사업면적 {area:,.0f} m²로 일반적인 소규모 환경영향평가 기준 면적 미만입니다.",
                           basis, manual=["보호지역 안이면 기준 면적이 더 작음"]))
     # 12 계통
-    items.append(item(12, "계통연계", "INFO", "한전 분산형 전원 연계 가능 용량(한전ON)으로 변전소·배전선로 여유를 확인하세요. "
-                      "접속 여유가 없으면 발전사업허가가 불허될 수 있습니다.", [law("전기사업법", "제7조")],
-                      manual=["한전 접속가능용량"]))
+    items.append(item(12, "계통연계", "UNJUDGED", "한전 분산전원 연계정보 API 연결 전이라 판정하지 않았습니다(미판정). "
+                      "한전ON 연계 가능 용량으로 변전소·배전선로 여유를 확인하세요. 접속 여유가 없으면 발전사업허가가 "
+                      "불허될 수 있습니다(전기사업법 제7조제5항제4호의2).", [law("전기사업법", "제7조")],
+                      manual=["한전ON 접속가능용량"]))
 
     if land["status"] == "ok":
         _apply_land_use(items, land, floating)
 
-    decisive = [row for row in items if row["result"] != "INFO"]
+    decisive = [row for row in items if row["result"] not in ("INFO", "UNJUDGED")]
     overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"
-    return {"as_of": AS_OF, "reviewed_on": date.today().isoformat(), "site_type": site_type,
+    unjudged = [row["id"] for row in items if row["result"] == "UNJUDGED"]
+    return {"as_of": AS_OF, "reviewed_on": datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat(), "site_type": site_type,
             "area_m2": round(area, 1), "capacity_kw": capacity_kw,
             "place": {"province": province, "city": city, "basis": place_basis,
                       "ordinance": ordinance and {k: ordinance[k] for k in ("name", "tiers", "slope_limit_deg", "note", "floating_rule")}},
-            "overall": overall, "overall_label": LABELS[overall], "items": items,
+            "overall": overall, "overall_label": LABELS[overall] + (f" · 미판정 {len(unjudged)}개 항목" if unjudged else ""),
+            "unjudged": unjudged, "items": items,
             "disclaimer": DISCLAIMER, "source": SOURCE,
             "land_use": {key: value for key, value in land.items() if key != "point_parcel"},
             "connections": {"gyeonggi_layers": gg.get("status"), "vworld": land["status"],

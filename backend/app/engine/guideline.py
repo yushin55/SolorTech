@@ -188,20 +188,30 @@ def string_design(module_count, electrical):
     voc = number(electrical, "voc_v", default=STRING_EXAMPLE["voc_v"], minimum=1, maximum=250)
     coeff = number(electrical, "voltage_temp_coeff_pct", default=STRING_EXAMPLE["voltage_temp_coeff_pct"],
                    minimum=-2, maximum=0) / 100
+    # Vmp 온도계수가 따로 있으면(카탈로그 추정값 포함) Vmp에 쓰고, 없으면 Voc 계수를 같이 쓴다.
+    vmp_coeff = number(electrical, "vmp_temp_coeff_pct", default=coeff * 100, minimum=-2, maximum=0) / 100
     if voc < vmp:
         raise ValueError("개방전압(Voc)은 최대전압(Vmp)보다 커야 합니다.")
 
-    def at(value, temperature):
-        return value - (25 - temperature) * value * coeff
+    def at(value, temperature, c=coeff):
+        return value - (25 - temperature) * value * c
 
-    cold_vmp, cold_voc, hot_vmp, hot_voc = at(vmp, T_MIN_C), at(voc, T_MIN_C), at(vmp, T_MAX_C), at(voc, T_MAX_C)
+    cold_vmp, cold_voc = at(vmp, T_MIN_C, vmp_coeff), at(voc, T_MIN_C)
+    hot_vmp, hot_voc = at(vmp, T_MAX_C, vmp_coeff), at(voc, T_MAX_C)
     inverter = catalog.INVERTERS.get(electrical.get("inverter_model"), {})
     mppt_min = inverter.get("full_power_mppt_min_v", inverter.get("mppt_min_v", MPPT_MIN_V))
     mppt_max = inverter.get("mppt_max_v", MPPT_MAX_V)
     voc_max = inverter.get("max_dc_voltage_v", VOC_MAX_V)
     maximum = min(math.floor(mppt_max / cold_vmp), math.floor(voc_max / cold_voc))
-    minimum = max(math.ceil(mppt_min / hot_vmp), math.ceil(mppt_min / hot_voc))
     warnings = []
+    if inverter.get("voc_limit_at_10c_v"):
+        # DASS 매뉴얼 p.29: 10 °C 이상에서 스트링 개방전압이 최대 입력전압의 90%를 넘으면 안 된다.
+        limit_10c = math.floor(inverter["voc_limit_at_10c_v"] / at(voc, 10))
+        if limit_10c < maximum:
+            maximum = limit_10c
+            warnings.append(f"{inverter['model']} 매뉴얼 규칙(10 °C 개방전압 ≤ {inverter['voc_limit_at_10c_v']:,} V)으로 "
+                            f"직렬 최대 {limit_10c}장입니다.")
+    minimum = max(math.ceil(mppt_min / hot_vmp), math.ceil(mppt_min / hot_voc))
     if minimum > maximum:
         raise ValueError(f"모듈 전압으로 인버터 MPPT 설계 범위 {mppt_min:.0f}~{mppt_max:.0f} V를 만족하는 직렬 수가 없습니다.")
     series = (minimum + maximum) // 2
@@ -307,7 +317,7 @@ def resolve_equipment(equipment, factors):
     preset = MODULES.get(resolved.get("module_preset"))
     if preset:
         for key in ("module_power_w", "module_width_m", "module_height_m", "module_price",
-                    "vmp_v", "voc_v", "voltage_temp_coeff_pct", "gamma_pdc"):
+                    "vmp_v", "voc_v", "voltage_temp_coeff_pct", "vmp_temp_coeff_pct", "gamma_pdc"):
             if key in preset:
                 resolved[key] = preset[key]
         resolved.update(module_model=preset["label"], module_manufacturer=preset["manufacturer"],

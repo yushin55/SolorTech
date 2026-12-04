@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { Polygon, SiteType } from "./types";
 
-type Grade = "BLOCK" | "COND" | "CONSULT" | "CHECK" | "INFO" | "PASS";
+type Grade = "BLOCK" | "COND" | "CONSULT" | "CHECK" | "INFO" | "PASS" | "UNJUDGED";
 type Basis = { law: string; article: string; url: string };
 type Item = {
   id: number; name: string; result: Grade; label: string; reason: string; legal_basis: Basis[];
@@ -111,7 +111,7 @@ export default function SitingReview({ target }: { target: SitingTarget }) {
         <ol className="siting-items">
           {review.items.map((row) => <li key={row.id} className={`grade-${row.result}`}>
             <details open={row.result === "BLOCK" || row.result === "COND"}>
-              <summary><span className="grade-chip">{row.result}</span><b>{row.id}. {row.name}</b></summary>
+              <summary><span className="grade-chip">{row.result === "UNJUDGED" ? "미판정" : row.result}</span><b>{row.id}. {row.name}</b></summary>
               <p>{row.reason}</p>
               {row.conditions_to_pass.length > 0 && <><h5>가능해지는 조건</h5><ul>{row.conditions_to_pass.map((c) => <li key={c}>{c}</li>)}</ul></>}
               {row.needs_manual_check.length > 0 && <><h5>직접 확인할 것</h5><ul>{row.needs_manual_check.map((c) => <li key={c}>{c}</li>)}</ul></>}

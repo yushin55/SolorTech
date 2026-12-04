@@ -21,7 +21,12 @@ def row(name, contact="1", pnu="4420010100100010000"):
     ("상수원보호구역", "K06", "BLOCK"),
     ("연안침식관리구역(핵심관리구역)", "K43", "BLOCK"),  # 핵심이면 BLOCK
     ("연안침식관리구역(완충관리구역)", "K43", "CHECK"),
-    ("대로3류(폭 25m~30m)", "K50", "BLOCK"),     # 도시·군계획시설 도로
+    ("대로3류(폭 25m~30m)", "K104", "BLOCK"),    # 도시·군계획시설 도로 (35판 K103~K106, K50 규칙)
+    ("비행안전제6구역(전술)", "K113", "CONSULT"),  # 35판: 실제 응답에서 매칭 안 되던 이름
+    ("비행안전제1구역", "K113", "BLOCK"),
+    ("소하천예정지", "K112", "CONSULT"),          # 하천예정지(K10)로 잘못 붙던 것
+    ("보전산지", "K90", "BLOCK"),
+    ("제한보호구역(군용통신)", "K93", "BLOCK"),
     ("도시개발구역", "K47", "CONSULT"),          # 데이터셋 목록 'K47과 같게 CONSULT'
     ("계획관리지역", "K60", "PASS"),             # 계산용
 ])
@@ -98,7 +103,7 @@ def test_land_use_decides_protection_and_farmland(offline, monkeypatch):  # noqa
     result = review_with(monkeypatch, [row("농림지역"), row("농업진흥구역"), row("개발제한구역", contact="2")])
     assert result["connections"]["vworld"] == "ok"
     assert by_id(result, 10)["result"] == "BLOCK" and "농업진흥구역" in by_id(result, 10)["reason"]
-    assert "용도지역: 농림지역" in by_id(result, 10)["reason"]
+    assert "농림지역" in by_id(result, 10)["reason"] and "연결 전" not in by_id(result, 10)["reason"]
     assert by_id(result, 2)["result"] == "CONSULT" and "개발제한구역(저촉" in by_id(result, 2)["reason"]
     assert by_id(result, 4)["result"] == "PASS" and by_id(result, 5)["result"] == "PASS"
     assert "지목 전" in by_id(result, 1)["reason"]
@@ -119,13 +124,16 @@ def test_point_uses_parcel_boundary(offline, monkeypatch):  # noqa: F811
     assert by_id(result, 2)["result"] == "PASS"
 
 
-def test_without_key_items_stay_check(offline, monkeypatch):  # noqa: F811
+def test_without_key_items_are_unjudged_not_check(offline, monkeypatch):  # noqa: F811
     monkeypatch.delenv("VWORLD_API_KEY", raising=False)
     monkeypatch.setattr(roofprints, "viewport", lambda *bounds: [])
     cell = box(126.999, 36.789, 127.001, 36.791)
     result = siting_review.review({"latitude": ASAN[0], "longitude": ASAN[1], "geometry": mapping(cell)}, "land")
     assert result["connections"]["vworld"] == "unconfigured"
-    assert by_id(result, 4)["result"] == "CHECK" and by_id(result, 2)["result"] == "CHECK"
+    # 26판: 데이터 미연결은 PASS·CHECK가 아니라 미판정(회색), 종합에서 빼고 따로 센다
+    assert by_id(result, 4)["result"] == "UNJUDGED" and by_id(result, 2)["result"] == "UNJUDGED"
+    assert 4 in result["unjudged"] and "미판정" in result["overall_label"]
+    assert result["overall"] != "UNJUDGED"
 
 
 # ---------------------------------------------------------------- 법령 별표 링크
@@ -165,3 +173,26 @@ def test_category_from_jibun_without_space():
     parcel = vworld._parcel({"type": "Feature", "geometry": None,
                              "properties": {"pnu": "1114010300100310000", "jibun": "31대", "addr": "서울특별시 중구 태평로1가 31"}})
     assert parcel["category"] == "대" and parcel["address"].endswith("31") and parcel["is_mountain"] is False
+
+
+def test_hidden_unrelated_zones_and_farmland_contact():
+    assert landuse.judge_row(row("폐기물매립시설설치제한지역")) is None      # K63 태양광 무관
+    assert landuse.judge_row(row("영농여건불리농지", contact="3")) is None    # K109 접함은 숨김
+    assert landuse.judge_row(row("영농여건불리농지"))["code"] == "K109"
+
+
+def test_permit_authority_uses_real_names():
+    assert siting_review.governor(pnu="4311110100") == "충청북도지사"
+    assert siting_review.governor(pnu="2611010100") == "부산광역시장"
+    assert siting_review.governor(province="경기도") == "경기도지사"
+    assert siting_review.governor(province="광주광역시") == "전남광주통합특별시장"
+    assert siting_review.governor(pnu="5113010100") == "강원특별자치도지사"
+    small = siting_review.permit_item(1000, pnu="4311110100")
+    assert "충청북도지사" in small["reason"] and small["submit_to"] == "충청북도지사"
+    assert any(b["article"] == "제98조" for b in small["legal_basis"])
+    big = siting_review.permit_item(4000, pnu="4311110100")
+    assert "기후에너지환경부장관" in big["reason"]
+    jeonnam = siting_review.permit_item(15000, province="전라남도")
+    assert jeonnam["submit_to"].startswith("전남광주통합특별시장")
+    blank = siting_review.permit_item(None, pnu="4311110100")
+    assert "3,000 kW 이하는 충청북도지사" in blank["reason"]
