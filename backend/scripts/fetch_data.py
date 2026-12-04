@@ -92,12 +92,21 @@ def from_bucket(blobs, prefix, destination):
     return count
 
 
-def download_bucket(bucket, prefix, key_file, destination):
+def download_bucket(bucket, prefix, key_file, destination, token_file=None):
+    """``key_file``: service-account JSON (Render). ``token_file``: short-lived OAuth access
+    token printed by the Cloud Build service account (Cloud Run builds, no key file needed)."""
     from google.cloud import storage
-    from google.oauth2 import service_account
 
-    credential = service_account.Credentials.from_service_account_file(key_file)
-    client = storage.Client(project=credential.project_id, credentials=credential)
+    if token_file:
+        from google.oauth2.credentials import Credentials
+
+        credential = Credentials(Path(token_file).read_text(encoding="utf-8").strip())
+        client = storage.Client(project=os.getenv("FIREBASE_PROJECT_ID") or None, credentials=credential)
+    else:
+        from google.oauth2 import service_account
+
+        credential = service_account.Credentials.from_service_account_file(key_file)
+        client = storage.Client(project=credential.project_id, credentials=credential)
     listing = client.list_blobs(bucket, prefix=(prefix.strip("/") + "/") if prefix.strip("/") else None)
     return from_bucket(listing, prefix, destination)
 
@@ -115,11 +124,12 @@ def fetch(destination, environ=os.environ, secret=secret):
     errors = []
     if bucket:
         key = secret("firebase-key.json")
-        if key is None:
-            errors.append("DATA_BUCKET이 있지만 firebase-key.json 시크릿 파일이 없습니다.")
+        token = secret("gcs_token")
+        if key is None and token is None:
+            errors.append("DATA_BUCKET이 있지만 firebase-key.json(또는 gcs_token) 시크릿 파일이 없습니다.")
         else:
             try:
-                count = download_bucket(bucket, prefix, key, destination)
+                count = download_bucket(bucket, prefix, key, destination, token_file=None if key else token)
                 if count:
                     print(f"Firebase Storage {bucket}/{prefix}: 파일 {count}개 → {destination}")
                     return "storage"

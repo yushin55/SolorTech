@@ -32,7 +32,7 @@ def test_bucket_rejects_paths_outside(tmp_path):
 def test_storage_failure_falls_back_to_repo(tmp_path, monkeypatch):
     token = tmp_path / "token"
     token.write_text("t")
-    monkeypatch.setattr(fetch_data, "download_bucket", lambda *a: (_ for _ in ()).throw(RuntimeError("403")))
+    monkeypatch.setattr(fetch_data, "download_bucket", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("403")))
     monkeypatch.setattr(fetch_data, "download", lambda repo, tok: b"tar")
     monkeypatch.setattr(fetch_data, "extract", lambda data, dest: 3)
     env = {"DATA_BUCKET": "b", "DATA_REPO": "o/r"}
@@ -40,7 +40,7 @@ def test_storage_failure_falls_back_to_repo(tmp_path, monkeypatch):
 
 
 def test_storage_used_when_it_has_files(tmp_path, monkeypatch):
-    monkeypatch.setattr(fetch_data, "download_bucket", lambda *a: 5)
+    monkeypatch.setattr(fetch_data, "download_bucket", lambda *a, **k: 5)
     env = {"DATA_BUCKET": "b", "DATA_PREFIX": "p", "DATA_REPO": "o/r"}
     assert fetch_data.fetch(tmp_path, env, secret=lambda name: tmp_path) == "storage"
 
@@ -66,3 +66,14 @@ def test_shared_weather_cache_needs_firestore_and_key(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_BACKEND", "firestore")
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "demo")
     assert use_shared_weather_cache(tmp_path / "missing.json") is False
+
+
+def test_cloud_build_token_is_used_without_key(tmp_path, monkeypatch):
+    token = tmp_path / "gcs_token"
+    token.write_text("ya29.test")
+    seen = {}
+    monkeypatch.setattr(fetch_data, "download_bucket",
+                        lambda bucket, prefix, key, dest, token_file=None: seen.update(key=key, token=token_file) or 4)
+    env = {"DATA_BUCKET": "b", "DATA_PREFIX": "p"}
+    assert fetch_data.fetch(tmp_path / "raw", env, secret=lambda name: token if name == "gcs_token" else None) == "storage"
+    assert seen == {"key": None, "token": token}
