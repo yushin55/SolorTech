@@ -16,12 +16,13 @@ COPY backend/scripts ./scripts
 # 원본 자료(K-water 실적·기상청 관측)는 공개 코드 레포에 두지 않고 Firebase Storage에서 받는다.
 #  - Render 환경변수 DATA_BUCKET = Storage 버킷 이름, DATA_PREFIX = 버킷 안 폴더 (비밀 아님)
 #  - Render Secret File "firebase-key.json" = Firestore에 쓰는 것과 같은 서비스 계정 키
+#    (Render는 빌드 비밀 ID의 영문·숫자·_·- 밖 글자를 _로 바꾼다: firebase-key.json → firebase-key_json)
 #  - Storage가 비었거나 실패하면 예전 비공개 데이터 레포(DATA_REPO + Secret File "data_token")로 받는다.
 #    (시크릿은 BuildKit 시크릿으로만 마운트되어 이미지에 남지 않는다)
 ARG DATA_BUCKET
 ARG DATA_PREFIX
 ARG DATA_REPO
-RUN --mount=type=secret,id=firebase-key.json,required=false \
+RUN --mount=type=secret,id=firebase-key_json,target=/run/secrets/firebase-key.json,required=false \
     --mount=type=secret,id=data_token,required=false \
     python scripts/fetch_data.py /raw \
  && mkdir -p /app/data \
