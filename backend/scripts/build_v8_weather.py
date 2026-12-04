@@ -30,7 +30,38 @@ def sources(root):
     named = lambda path: unicodedata.normalize("NFC", path.name)  # noqa: E731
     zips = sorted(path for path in root.rglob("*.zip") if "관측소" in named(path))
     folders = sorted(path for path in root.rglob("v8") if path.is_dir())
-    return zips + folders
+    # 기간을 이어 붙이는 추가 자료(예: 추가ASOS_33곳_20260701_20261130.csv)는 맨 뒤에 둬 겹치는 날에 우선한다.
+    extra = sorted(path for path in root.rglob("*.csv")
+                   if ("ASOS" in named(path) or "관측소" in named(path)) and "v8" not in path.parts)
+    return zips + folders + extra
+
+
+# 기상청 포털에서 바로 받은 CSV는 날짜가 '일시', 기온 단위가 '°C'라 원본 v8 코드(일자·℃)가 읽지 못한다.
+HEADER_FIXES = {"일시": "일자", "(°C)": "(℃)"}
+
+
+def readable(path, scratch):
+    """원본 v8 코드가 읽도록 CSV 머리글만 고친 사본 경로(ZIP·폴더·고칠 것 없는 CSV는 그대로)."""
+    if path.suffix.lower() != ".csv":
+        return path
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "cp949"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        return path
+    head, _, body = text.partition("\n")
+    fixed = head
+    for before, after in HEADER_FIXES.items():
+        fixed = fixed.replace(before, after)
+    if fixed == head:
+        return path
+    copy = Path(scratch) / path.name
+    copy.write_text(fixed + "\n" + body, encoding="utf-8-sig")
+    return copy
 
 
 def fill_dry_days(frame):
@@ -47,10 +78,14 @@ def main(argv):
         raise SystemExit(__doc__)
     found = sources(argv[1])
     if not found:
-        raise SystemExit("v8 관측소 자료(이름에 '관측소'가 들어간 ZIP 또는 v8/ 폴더)가 없습니다.")
+        raise SystemExit("v8 관측소 자료(이름에 '관측소'가 들어간 ZIP, ASOS·관측소 CSV, 또는 v8/ 폴더)가 없습니다.")
+    import tempfile
+
     import pandas as pd
-    frame = pd.concat([v8._load_weather(path) for path in found], ignore_index=True)
-    frame = frame.drop_duplicates(["station_id", "date"], keep="last")
+    with tempfile.TemporaryDirectory() as scratch:
+        frame = pd.concat([v8._load_weather(readable(path, scratch)) for path in found], ignore_index=True)
+    # 같은 관측소·날짜가 여러 파일에 있으면 뒤 파일 값을 쓰되, 그 값이 빈 칸이면 앞 파일 값을 남긴다.
+    frame = frame.groupby(["station_id", "date"], sort=True).last().reset_index()
     frame = fill_dry_days(frame)
     target = argv[2] if len(argv) == 3 else team_v8.BUILT_FILE
     arrays = team_v8.write(frame, target)
