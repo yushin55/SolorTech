@@ -202,7 +202,10 @@ export default function Wizard(p: WizardProps) {
             }
             onClick={() => void next()}
           >
-            {(p.step === 2 && (p.dirty || !result || p.stale)) || ((p.step === 4 || p.step === 5) && p.dirty)
+            {p.running && <span className="spinner" aria-hidden="true" />}
+            {p.running
+              ? "분석 준비 중…"
+              : (p.step === 2 && (p.dirty || !result || p.stale)) || ((p.step === 4 || p.step === 5) && p.dirty)
               ? "저장하고 분석"
               : "다음"}
             <ChevronRight size={16} aria-hidden="true" />

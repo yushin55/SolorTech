@@ -686,9 +686,14 @@ export default function App() {
       if (isNew) setDesignId(d?.id || "");
       if (d) setSelected((s) => [...s, d.id]);
       setModal(null);
+      // 새 후보지는 저장하면 바로 2단계(설계 조건)로 넘어간다. 기상자료는 그동안 뒤에서 받아 둔다.
+      if (isNew && d) {
+        setPage("review");
+        setStep(2);
+      }
       setNotice(
         isNew
-          ? "후보지와 기본 설계안을 만들었습니다. ‘분석 실행’으로 사업성을 계산하세요."
+          ? "후보지와 기본 설계안을 만들었습니다. 설계 조건을 확인하고 ‘저장하고 분석’을 누르세요. 새 위치는 기상자료를 받느라 첫 분석이 몇 분 걸릴 수 있어요."
           : "후보지를 저장했습니다.",
       );
     } catch (e) {

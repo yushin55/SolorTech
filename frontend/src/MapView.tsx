@@ -42,6 +42,9 @@ import type { MapMetric, SiteRanking } from "./mapData";
 type Mode = "view" | "polygon" | "exclusion" | "grid" | "edit";
 type Basemap = "street" | "satellite" | "none";
 /** From this zoom the street map shows little; buildings are judged on imagery. */
+/** 지도 클릭 시 경계 확인을 기다리는 최대 시간(ms). */
+export const IDENTIFY_TIMEOUT_MS = 12000;
+
 export const SATELLITE_ZOOM = 17;
 export type ClimateMode = "potential" | "generation" | "regulations";
 type Props = {
@@ -843,6 +846,13 @@ export default function MapView({
     const controller = new AbortController();
     selectionAbort.current = controller;
     setPicked({ ...area, identifying: true });
+    // 공용 지도 서버(OpenStreetMap·Overture)가 느릴 때 몇 분씩 기다리지 않도록, 일정 시간이 지나면 클릭한 지점으로 선택한다.
+    const slow = setTimeout(() => {
+      if (selectionAbort.current !== controller || controller.signal.aborted) return;
+      controller.abort();
+      setPicked(area);
+      setSelectionError("지도 경계 자료 서버가 느려 클릭한 지점으로 선택했습니다. 경계는 잠시 뒤 다시 눌러 고를 수 있어요.");
+    }, IDENTIFY_TIMEOUT_MS);
     try {
       const position = `latitude=${point.latitude}&longitude=${point.longitude}`;
       if (!hidden.includes("building") && roofStatus !== "ready") {
@@ -881,6 +891,8 @@ export default function MapView({
         setSelectionError(cause instanceof Error ? cause.message : "선택한 경계 정보를 확인하지 못했습니다.");
         setPicked(area);
       }
+    } finally {
+      clearTimeout(slow);
     }
   }
   async function loadFeatures() {

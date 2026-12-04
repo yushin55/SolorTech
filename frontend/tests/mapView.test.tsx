@@ -134,6 +134,23 @@ describe("selectable map objects", () => {
     const { feature_type, ...body } = object;
     expect(onContinueSite).toHaveBeenCalledWith(body, feature_type === "water" ? "floating" : feature_type, undefined);
   });
+  it("falls back to the clicked point when the boundary server is too slow", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetch = mockApi();
+      fetch.mockImplementation((url: string) => url.includes("/identify?")
+        ? new Promise(() => undefined)  // 공용 서버가 응답하지 않음
+        : Promise.resolve(response(url.includes("/map-features?") ? { results: [], total: 0, attribution: "OSM", warning: null }
+          : url.includes("regulations/catalog") ? { configured: false, layers: [], notice: "미연결" }
+          : { province: "경기도", nearest_city: "수원", optimal_tilt: 31 })));
+      const { map } = renderMap();
+      act(() => { map.fire("click", { latlng: L.latLng(37.27, 127.03) }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(12500); });
+      expect(await screen.findByText(/지도 경계 자료 서버가 느려 클릭한 지점으로 선택했습니다/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("shows building facts and completed predictions alongside the selected roof", async () => {
     mockApi(objects);
     const { container, props, rerender, onContinueSite } = renderMap();

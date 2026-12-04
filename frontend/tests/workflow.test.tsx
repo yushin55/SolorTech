@@ -16,12 +16,14 @@ import { CandidateForm } from "../src/Editors";
 import type { Candidate, Design, Run, SiteType } from "../src/types";
 import type { MapSelection, Picked } from "../src/MapView";
 vi.mock("../src/MapView", () => ({
-  default: ({ selection, onPick, onContinueSite }: {
+  default: ({ selection, onPick, onContinueSite, onAddCandidate }: {
     selection: MapSelection;
     onPick: (site: Picked) => void;
     onContinueSite: (site: Picked, type: SiteType) => Promise<void>;
+    onAddCandidate?: (position?: { latitude: number; longitude: number }) => void;
   }) => <div data-testid="map">
     좌표 편집 지도
+    {onAddCandidate && <button onClick={() => onAddCandidate({ latitude: 36.6, longitude: 127.1 })}>현재 지도 중심에 후보지 추가</button>}
     {(["building", "land", "floating"] as const).map((type) => <button key={type} onClick={() => onPick({
       id: `way/${type}`, name: `지도 ${type} 부지`, kind: type, area_m2: 1000,
       findKind: type === "floating" ? "water" : type,
@@ -479,6 +481,17 @@ describe("mapped site review", () => {
     expect(designs).toHaveLength(2);
     expect(runs).toHaveLength(1);
     expect((await screen.findByRole("spinbutton", { name: /경계 면적 이용률/ }) as HTMLInputElement).value).toBe("25");
+  });
+});
+describe("new candidate", () => {
+  it("goes straight to step 2 after saving a new candidate", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "현재 지도 중심에 후보지 추가" }));
+    const save = await screen.findByRole("button", { name: "후보지 저장" });
+    fireEvent.submit(save.closest("form")!);
+    await screen.findByRole("heading", { name: "2단계 · 설계 조건 입력" });
+    expect(candidates).toHaveLength(2);
+    expect(designs.some((d) => d.candidate_id === candidates[1].id)).toBe(true);
   });
 });
 describe("candidate data integrity", () => {
