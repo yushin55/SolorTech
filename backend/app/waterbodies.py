@@ -46,8 +46,9 @@ KIND_LABELS = {"reservoir": "저수지", "lake": "호수", "pond": "연못", "ba
 _geod = Geod(ellps="WGS84")
 _cache = OrderedDict()
 # Cells also live on disk/Firestore; a dense city cell is several MB in Python
-# objects, so 128 of them alone could fill the 512 MB free instance.
-MEMORY_CELLS = 16
+# objects, so 128 of them alone could fill the 512 MB free instance. 16 cells
+# kept the idle server near the 400 MB guard (caches wiped on every map click).
+MEMORY_CELLS = int(os.getenv("MAP_MEMORY_CELLS", "6"))
 _lock = threading.Lock()
 _last_request_at = None
 memory.on_pressure(_cache.clear)

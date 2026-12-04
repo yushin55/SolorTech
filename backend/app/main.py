@@ -331,7 +331,10 @@ def create_app(repository=None, seed=None):
                 "plants": len(kwater.load_registry()),
                 "calibration": result["selected_label"] if result else None,
                 "irradiance_correction": bool(((result or {}).get("weather_correction") or {}).get("applied")),
-                "memory_mb": round(memory.rss_mb() or 0), "memory_limit_mb": memory.LIMIT_MB}
+                "memory_mb": round(memory.rss_mb() or 0), "memory_limit_mb": memory.LIMIT_MB,
+                # 메모리를 무엇이 차지하는지 운영 중에 보기 위한 캐시 개수
+                "caches": {"map_cells": len(waterbodies._cache), "weather_sites": len(weather._frames),
+                           "province_boundaries": solar_regions._boundaries.cache_info().currsize}}
 
     @app.get("/api/catalogs")
     def catalogs():

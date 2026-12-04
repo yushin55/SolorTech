@@ -52,7 +52,7 @@ def _position(latitude, longitude, _hour):
     return _row(payload["list"])
 
 
-@lru_cache(maxsize=8)  # a province boundary is several MB
+@lru_cache(maxsize=2)  # a province boundary is several MB; a review stays in one or two provinces
 def _boundaries(path, _day):
     response = httpx.get(f"{BASE_URL}/ips/data/chart/{path}", timeout=6, follow_redirects=False)
     response.raise_for_status()
