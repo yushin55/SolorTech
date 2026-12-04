@@ -13,11 +13,21 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       detail = response.statusText;
     }
-    throw new Error(
-      typeof detail === "string" ? detail : JSON.stringify(detail),
-    );
+    throw new Error(errorText(response.status, detail));
   }
   return response.status === 204 ? (undefined as T) : response.json();
+}
+/** 서버 오류를 화면에 보일 문장으로: FastAPI 검증 오류 목록은 msg만, 응답 본문이 없는 429·5xx는 상황 설명으로. */
+function errorText(status: number, detail: unknown): string {
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => String((item as { msg?: unknown })?.msg ?? item).replace(/^Value error,\s*/, ""));
+    return [...new Set(messages)].join(" ");
+  }
+  if (typeof detail === "string" && detail && !/^(Too Many Requests|Bad Gateway|Service Unavailable|Gateway Timeout)$/i.test(detail)) return detail;
+  if (status === 429) return "요청이 몰려 서버가 잠시 받지 않았습니다(429). 몇 초 뒤 다시 시도해 주세요.";
+  if (status === 502 || status === 503 || status === 504)
+    return `서버가 바쁘거나 다시 시작하는 중입니다(${status}). 30초쯤 뒤 다시 시도해 주세요.`;
+  return typeof detail === "string" && detail ? detail : JSON.stringify(detail ?? status);
 }
 export function download(
   name: string,

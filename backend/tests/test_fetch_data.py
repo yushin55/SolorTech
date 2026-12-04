@@ -55,3 +55,14 @@ def test_mac_nfd_names_become_nfc(tmp_path):
     name = unicodedata.normalize("NFD", "SolarTech-data/kwater/월간보고서_202304.xls")
     assert fetch_data.from_bucket([Blob(name)], "SolarTech-data", tmp_path) == 1
     assert list(tmp_path.rglob("*.xls"))[0].name == "월간보고서_202304.xls"
+
+
+def test_shared_weather_cache_needs_firestore_and_key(tmp_path, monkeypatch):
+    import sys
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    from shared_cache import use_shared_weather_cache
+    monkeypatch.delenv("STORAGE_BACKEND", raising=False)
+    assert use_shared_weather_cache(tmp_path / "missing.json") is False
+    monkeypatch.setenv("STORAGE_BACKEND", "firestore")
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "demo")
+    assert use_shared_weather_cache(tmp_path / "missing.json") is False

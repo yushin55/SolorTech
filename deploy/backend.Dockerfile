@@ -20,6 +20,9 @@ COPY backend/scripts ./scripts
 #  - Storage가 비었거나 실패하면 예전 비공개 데이터 레포(DATA_REPO + Secret File "data_token")로 받는다.
 #    (시크릿은 BuildKit 시크릿으로만 마운트되어 이미지에 남지 않는다)
 ARG DATA_BUCKET
+# 빌드 스크립트가 서버와 같은 Firestore 기상 캐시를 쓰게 한다(Open-Meteo 무료 한도 절약).
+ARG STORAGE_BACKEND
+ARG FIREBASE_PROJECT_ID
 ARG DATA_PREFIX
 ARG DATA_REPO
 RUN --mount=type=secret,id=firebase-key_json,target=/run/secrets/firebase-key.json,required=false \

@@ -9,7 +9,7 @@ type Layer = { id: string; label: string; color: string };
 type Catalog = { configured: boolean; source: string; source_url: string; notice: string; layers: Layer[] };
 type MapData = Catalog & { status: string; warning: string | null; results: { id: string; complete: boolean; features: Feature[] }[] };
 type Check = { status: string; warning: string | null; basis?: string; items: (Layer & { status: "overlap" | "clear" | "unknown" })[] };
-export type RegulationTarget = { name: string; latitude: number; longitude: number; geometry: Polygon | null; siteType?: SiteType | null };
+export type RegulationTarget = { name: string; latitude: number; longitude: number; geometry: Polygon | null; siteType?: SiteType | null; capacityKw?: number | null };
 
 export default function Regulations({ map, target, hiddenPanel = false, showLayers = false, showReview = true }: {
   map: L.Map | null; target: RegulationTarget | null; hiddenPanel?: boolean; showLayers?: boolean; showReview?: boolean;

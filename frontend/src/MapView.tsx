@@ -20,6 +20,9 @@ import Regulations from "./Regulations";
 import type { RegulationTarget } from "./Regulations";
 import SitingReview from "./SitingReview";
 import SelectedSite from "./SelectedSite";
+import { ringProblem } from "./ringCheck";
+
+const PANEL_DEFAULT = 292, PANEL_MIN = 240, PANEL_MAX = 720;
 import FacilityPopup from "./FacilityPopup";
 import type { MapFacility } from "./FacilityPopup";
 import type { SiteTab } from "./SelectedSite";
@@ -62,6 +65,7 @@ type Props = {
   selection: MapSelection;
   onPick: (selection: MapSelection) => void;
   onContinueSite?: (site: WaterBody, siteType: SiteType, preferredDesignId?: string) => Promise<void>;
+  onContinuePoint?: (point: { latitude: number; longitude: number }, name: string, siteType: SiteType) => Promise<void>;
   preparingSite?: boolean;
   onPoint?: (position: { latitude: number; longitude: number }) => void;
   pickedPoint?: { latitude: number; longitude: number } | null;
@@ -182,6 +186,7 @@ export default function MapView({
   selection,
   onPick: setPicked,
   onContinueSite,
+  onContinuePoint,
   preparingSite = false,
   onPoint,
   pickedPoint,
@@ -203,7 +208,16 @@ export default function MapView({
     [zoomLevel, setZoomLevel] = useState(0),
     [tileError, setTileError] = useState(false),
     [busy, setBusy] = useState(false),
-    [mapError, setMapError] = useState("");
+    [mapError, setMapError] = useState(""),
+    [drawError, setDrawError] = useState(""),
+    // 왼쪽 요약·규제 패널 폭: 사용자가 끌어서 조절(브라우저에 기억).
+    [panelWidth, setPanelWidth] = useState(() => {
+      try { const saved = Number(localStorage.getItem("solartech.panelWidth")); return saved >= PANEL_MIN && saved <= PANEL_MAX ? saved : PANEL_DEFAULT; }
+      catch { return PANEL_DEFAULT; }
+    });
+  useEffect(() => { try { localStorage.setItem("solartech.panelWidth", String(panelWidth)); } catch { /* 저장 못 해도 폭 조절은 동작 */ } }, [panelWidth]);
+  // 그리는 점이나 모드가 바뀌면 이전 경계 오류 안내는 지운다.
+  useEffect(() => setDrawError(""), [draft, mode]);
   const [metric, setMetric] = useState<MapMetric>(climateMode ? "none" : "grade"),
     [target, setTarget] = useState<SearchLocation | null>(null),
     [center, setCenter] = useState({ latitude: 36.4, longitude: 127.8 });
@@ -701,6 +715,14 @@ export default function MapView({
             ring = current.geometry.coordinates[0].map((v) => [...v]);
           ring[i] = [point.lng, point.lat];
           ring[ring.length - 1] = [...ring[0]];
+          const problem = ringProblem(ring);
+          if (problem) {
+            // 엇갈리게 옮긴 꼭짓점은 제자리로 돌리고 이유를 보여 준다.
+            const before = current.geometry.coordinates[0][i];
+            marker.setLatLng([before[1], before[0]]);
+            setDrawError(problem);
+            return;
+          }
           void latest.current
             .onUpdate({ geometry: { type: "Polygon", coordinates: [ring] } })
             .catch(() => {});
@@ -1018,6 +1040,13 @@ export default function MapView({
   }, [target, ready]);
   async function complete() {
     if (draft.length < 3 || (!candidate && mode !== "polygon")) return;
+    // 꼬인 경계는 서버가 422로 거절하므로, 저장 전에 이유와 고치는 방법을 바로 알려 준다(그린 점은 그대로 둔다).
+    const problem = ringProblem(draft);
+    if (problem) {
+      setDrawError(problem);
+      return;
+    }
+    setDrawError("");
     setBusy(true);
     try {
       const geometry: Polygon = {
@@ -1077,14 +1106,18 @@ export default function MapView({
     setTarget(null);
   }
   const drawing = mode === "polygon" || mode === "exclusion";
+  // 9번 허가권자 안내: 분석 결과의 설비용량, 없으면 설계안의 목표 용량.
+  const plannedCapacity = (result && candidate && selectedSite?.id === candidate.id ? result.capacity_dc_kw : null)
+    ?? (Number(selectedDesign?.equipment?.target_capacity_kw) || null);
   const regulationTarget: RegulationTarget | null = activeFacility ? {
     name: activeFacility.name, latitude: activeFacility.latitude, longitude: activeFacility.longitude, geometry: null,
   } : picked ? {
     name: waterName(picked), latitude: picked.latitude, longitude: picked.longitude, geometry: picked.geometry, siteType: pickedType,
+    capacityKw: plannedCapacity,
   } : regionPoint ? { name: "선택 위치", latitude: regionPoint.latitude, longitude: regionPoint.longitude, geometry: null }
     : pickedPoint ? { name: "선택 좌표", ...pickedPoint, geometry: null } : candidate ? {
       name: candidate.name, latitude: candidate.latitude, longitude: candidate.longitude, geometry: candidate.geometry,
-      siteType: candidate.site_type,
+      siteType: candidate.site_type, capacityKw: plannedCapacity,
     } : null;
   const regulationPanel = <><div className="climate-layer-controls" hidden={!climateMode}>
     <h3>{climateMode === "generation" ? "기존 태양광 시설" : "지도 표시 설정"}</h3>
@@ -1118,6 +1151,8 @@ export default function MapView({
     onTab: setSiteTab, loading: selectionLoading, error: selectionError, run: activeFacility ? null : selectedRun,
     stale: selectionStale, pending: siteRuns.some((run) => run.status === "pending" || run.status === "running"), preparing: preparingSite,
     onContinue: onContinueSite ? (body) => onContinueSite(body, pickedType, selectedDesign?.id) : undefined,
+    onContinuePoint: onContinuePoint && regionPoint && !activeFacility && (map.current?.getZoom() ?? 0) >= 15
+      ? (name) => onContinuePoint({ latitude: regionPoint.latitude, longitude: regionPoint.longitude }, name, pickedType) : undefined,
     onClose: () => { selectionAbort.current?.abort(); setSelectionError(""); setPicked(null); setSiteTab("overview"); setShowSavedDetails(false); },
     onZoom: () => { const m = map.current; if (m) m.setZoom(Math.max(m.getZoom(), 17)); },
     onOpenGyeonggi: () => navigate({ id: "suwon-city-hall", label: "수원시청", latitude: 37.2635, longitude: 127.0288,
@@ -1129,7 +1164,8 @@ export default function MapView({
     infoPanel.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [picked?.id, regionPoint?.latitude, regionPoint?.longitude, selectionLoading]);
   return (
-    <div className={`map${climateMode ? ` climate-map view-${climateMode}` : ""}`}>
+    <div className={`map${climateMode ? ` climate-map view-${climateMode}` : ""}`}
+      style={climateMode ? { ["--summary-width" as string]: `${panelWidth}px` } : undefined}>
       {regulationContainer ? createPortal(regulationPanel, regulationContainer) : regulationContainer === undefined ? regulationPanel : null}
       <div className="map-toolbar">
         <MapSearch onSelect={navigate} />
@@ -1197,6 +1233,17 @@ export default function MapView({
         </div>
       )}
       <div className="map-body">
+        {climateMode && <div className="summary-resizer" role="separator" aria-orientation="vertical" aria-label="왼쪽 패널 폭 조절"
+          title="끌어서 왼쪽 패널 폭 조절 (두 번 누르면 기본 폭)" style={{ left: panelWidth - 4 }}
+          onDoubleClick={() => setPanelWidth(PANEL_DEFAULT)}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            const startX = event.clientX, startWidth = panelWidth;
+            const move = (e: PointerEvent) => setPanelWidth(Math.min(PANEL_MAX, Math.max(PANEL_MIN, startWidth + e.clientX - startX)));
+            const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); map.current?.invalidateSize(); };
+            window.addEventListener("pointermove", move);
+            window.addEventListener("pointerup", up);
+          }} />}
       <div className="map-canvas">
         <div className="map-host" ref={host} aria-label="태양광 후보지 지도" />
         {climateMode && <div className="climate-map-title"><span>{climateMode === "potential" ? "설치 잠재량" : climateMode === "generation" ? "태양광 발전현황" : "규제요인 검토"}</span><small>{plants.length + assets.length}개 등록 시설 · 선택 부지 분석</small></div>}
@@ -1206,6 +1253,7 @@ export default function MapView({
         {mode !== "view" && (
           <div className="map-hint">
             <span>{hints[mode]}</span>
+            {drawError && <span className="map-draw-error" role="alert">{drawError}</span>}
             {drawing && (
               <>
                 <button

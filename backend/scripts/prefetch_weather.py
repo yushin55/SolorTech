@@ -42,6 +42,8 @@ def main(extra):
     """Best effort within PREFETCH_BUDGET_SECONDS (default 300): Open-Meteo's free
     limits allow only a few 30-year sites per minute-window, so the build fetches
     what fits (demo candidates first) and analyses fetch the rest on first use."""
+    from shared_cache import use_shared_weather_cache
+    use_shared_weather_cache()
     years = weather.long_term_years()
     targets = sites(extra)
     budget = float(os.getenv("PREFETCH_BUDGET_SECONDS", "300"))

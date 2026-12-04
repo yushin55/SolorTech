@@ -364,6 +364,20 @@ def _apply_land_use(items, land, floating):
     escalate(5, water, "토지이용계획(VWorld)에 상수원보호구역·수변구역 표시가 없습니다.")
     for number in (6, 7, 8, 10, 11):
         escalate(number, landuse.for_item(land, number))
+    # 8 경사도: VWorld 지목으로 임야(산지) 여부를 정한다 — "VWorld 연결 전" 수동 확인 안내를 바꾼다.
+    slope = by_id[8]
+    if parcels and not floating:
+        categories = {p["category"] for p in parcels if p.get("category")}
+        manual = [check for check in slope["needs_manual_check"] if "VWorld 연결 전" not in check]
+        if "임" in categories:
+            slope["reason"] += " 지목에 임야가 있어 산지관리법 기준(평균경사 15° 이하, 산지일시사용허가)을 적용합니다."
+            if "15° 초과" in slope["reason"]:
+                slope["result"] = _stricter(slope["result"], "BLOCK")
+        elif categories:
+            slope["reason"] += f" 지목({', '.join(sorted(categories))})에 임야가 없어 산지 경사 기준은 해당하지 않습니다."
+        slope["needs_manual_check"] = manual
+        slope["label"] = LABELS[slope["result"]]
+        slope["data_sources"] = list(dict.fromkeys(slope["data_sources"] + [vworld.SOURCE]))
     zoning = [zone["name"] for zone in zones if zone["grade"] == "계산용"]
     if zoning:
         for number in (10, 11):

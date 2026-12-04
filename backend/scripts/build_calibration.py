@@ -37,6 +37,8 @@ def report(label, result):
 
 
 def main():
+    from shared_cache import use_shared_weather_cache
+    use_shared_weather_cache()
     checks = kma.irradiance_checks()
     check = checks.get(108) or (next(iter(checks.values())) if checks else None)
     print(f"일사계 관측소 {len(checks)}곳:", ", ".join(c["station"]["name"] for c in checks.values()) or "없음")

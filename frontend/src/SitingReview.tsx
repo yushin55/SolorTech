@@ -20,7 +20,7 @@ type Review = {
   connections: { gyeonggi_layers: string | null; vworld: string | boolean; law_api: boolean };
 };
 type Article = { url: string; text?: string; error?: string; pdf_url?: string };
-export type SitingTarget = { name: string; latitude: number; longitude: number; geometry: Polygon | null; siteType?: SiteType | null };
+export type SitingTarget = { name: string; latitude: number; longitude: number; geometry: Polygon | null; siteType?: SiteType | null; capacityKw?: number | null };
 
 /** 법령 원문: 버튼을 누를 때만 서버(법령 API)에서 조문을 가져온다. */
 function LawLink({ basis }: { basis: Basis }) {
@@ -65,7 +65,16 @@ export default function SitingReview({ target }: { target: SitingTarget }) {
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const signature = JSON.stringify(target);
+  // 9번(발전사업 허가권자)은 설비용량으로 정해진다. 설계안 용량을 기본으로 쓰고, 여기서 바꿔 볼 수 있다.
+  const planned = target.capacityKw && target.capacityKw > 0 ? Math.round(target.capacityKw * 10) / 10 : null;
+  const [capacityText, setCapacityText] = useState(planned != null ? String(planned) : "");
+  const [capacityKw, setCapacityKw] = useState<number | null>(planned);
+  useEffect(() => { setCapacityText(planned != null ? String(planned) : ""); setCapacityKw(planned); }, [planned]);
+  const applyCapacity = () => {
+    const value = Number(capacityText.replace(/,/g, ""));
+    setCapacityKw(capacityText.trim() && Number.isFinite(value) && value > 0 ? value : null);
+  };
+  const signature = JSON.stringify({ ...target, capacityKw });
   useEffect(() => {
     const controller = new AbortController();
     setReview(null);
@@ -73,7 +82,7 @@ export default function SitingReview({ target }: { target: SitingTarget }) {
     void api<Review>("/siting/review", {
       method: "POST", signal: controller.signal,
       body: JSON.stringify({ name: target.name, latitude: target.latitude, longitude: target.longitude,
-        geometry: target.geometry, site_type: target.siteType || "land" }),
+        geometry: target.geometry, site_type: target.siteType || "land", capacity_kw: capacityKw }),
     }).then((result) => {
       if (controller.signal.aborted) return;
       if (!result || !Array.isArray(result.items) || !result.place || !result.connections) throw new Error("판정 결과 형식이 올바르지 않습니다.");
@@ -85,6 +94,12 @@ export default function SitingReview({ target }: { target: SitingTarget }) {
 
   return <div className="siting-review" aria-live="polite">
     <div className="rank-head"><h4>입지 1차 판정</h4><span>법령·조례 12개 항목</span></div>
+    <form className="siting-capacity" onSubmit={(e) => { e.preventDefault(); applyCapacity(); }}>
+      <label>설비용량 <input inputMode="decimal" value={capacityText} placeholder="예: 990" aria-label="설비용량(kW)"
+        onChange={(e) => setCapacityText(e.target.value)} onBlur={applyCapacity} /> kW</label>
+      <button type="submit" className="btn">반영</button>
+      <small>{capacityKw ? (capacityKw > 3000 ? "3,000 kW 초과 → 장관(전기위원회) 허가" : "3,000 kW 이하 → 시·도지사 허가") : "입력하면 9번 허가권자를 안내합니다"}</small>
+    </form>
     {error ? <p className="regulation-status unknown">판정 미확인 · {error} <button className="link-button" onClick={() => setRetry((n) => n + 1)}>다시 시도</button></p>
       : !review ? <p className="rank-note">주변 주택·경사도·조례 기준을 확인하는 중… (처음엔 20초 정도 걸릴 수 있어요)</p> : <>
         <div className={`siting-overall grade-${review.overall}`}>

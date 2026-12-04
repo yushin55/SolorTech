@@ -931,8 +931,13 @@ export default function App() {
     point: { latitude: number; longitude: number },
     name: string,
     siteType: SiteType,
+    advance = false,
   ) {
-    if (!catalog) return;
+    if (!catalog) {
+      if (advance) throw new Error("설계 기본값을 불러온 뒤 다시 시도하세요.");
+      return;
+    }
+    if (advance) setSaving(true);
     try {
       const c = await mutate<Candidate>(`/projects/${projectId}/candidates`, "POST", {
         name,
@@ -957,11 +962,23 @@ export default function App() {
       setCandidateId(c.id);
       setDesignId(d.id);
       setHistoryId("");
+      warmWeather(c.id);
+      if (advance) {
+        // 지도에서 경계 없이 고른 지점: 바로 2단계(설계 조건)로 간다.
+        setDraft(structuredClone(d));
+        setActiveRun(null);
+        setPage("review");
+        setStep(2);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
       setNotice(
         `좌표(위도 ${num(point.latitude, 5)}, 경도 ${num(point.longitude, 5)})를 후보지로 저장했습니다. ‘다음’으로 설비 조건을 입력하세요.`,
       );
     } catch (e) {
+      if (advance) throw e;
       handleError(e);
+    } finally {
+      if (advance) setSaving(false);
     }
   }
   async function moveCandidate(point: { latitude: number; longitude: number }) {
@@ -1247,6 +1264,7 @@ export default function App() {
                           climateMode={climateMode}
                           onPickPlant={pickPlant}
                           onContinueSite={prepareMappedSite}
+                          onContinuePoint={(point, name, siteType) => createAtPoint(point, name, siteType, true)}
                           preparingSite={saving}
                           onPoint={onPoint}
                           pickedPoint={pickedPoint}
