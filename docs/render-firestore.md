@@ -53,3 +53,14 @@ GitHub에서 `cloud-run` 브랜치 PR을 main에 합친다 → Render가 자동�
 - 서버 로그에 `Firestore requires ...` 오류가 나면 3단계 환경변수와 파일 이름을 다시 확인한다.
 
 나중에 카드를 등록할 수 있게 되면 `docs/cloud-run.md`대로 Cloud Run(CPU 1개)으로 옮기면 된다. 같은 Firestore를 그대로 쓴다.
+
+## 원자료를 Firebase Storage에 두기
+
+빌드 때 받는 원자료(K-water 실적, 설비정보 CSV, 발전실적 ZIP, 기상청 ASOS 관측소 자료)는 Firestore와 같은 Firebase 프로젝트의 Storage에 둔다.
+
+1. Firebase 콘솔 → Storage → 시작하기. 위치는 무료 사용량이 적용되는 미국 리전(US-CENTRAL1 등)을 고른다. 버킷 이름은 보통 `<프로젝트ID>.firebasestorage.app`이다.
+2. Google Cloud 콘솔 → Cloud Storage → 그 버킷 → **폴더 업로드**로 데이터 폴더(예: `SolarTech-data`)를 통째로 올린다. `.git` 폴더가 함께 올라가도 빌드에서 건너뛴다.
+3. Render → Environment에 `DATA_BUCKET`(버킷 이름)과 `DATA_PREFIX`(올린 폴더 이름, 예: `SolarTech-data`)를 넣는다. 키는 이미 있는 Secret File `firebase-key.json`을 그대로 쓴다.
+4. 자료를 바꾼 뒤에는 Render에서 **Clear build cache & deploy**로 다시 배포한다.
+
+Storage가 비었거나 권한·네트워크 문제로 실패하면 빌드는 예전 비공개 데이터 레포(`DATA_REPO` + Secret File `data_token`)에서 받는다. Storage로 받는 것이 확인되면 둘 다 지워도 된다.

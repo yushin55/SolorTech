@@ -13,13 +13,17 @@ RUN pip install --no-cache-dir -r requirements.lock
 COPY backend/app ./app
 COPY backend/scripts ./scripts
 
-# 원본 자료(K-water 실적·기상청 관측)는 공개 코드 레포에 두지 않고 비공개 데이터 레포에서 받는다.
-#  - Render 환경변수 DATA_REPO = "소유자/레포" (빌드 인자로 전달됨, 비밀 아님)
-#  - Render Secret File "data_token" = 데이터 레포 읽기 전용 GitHub 토큰
-#    (BuildKit 시크릿으로만 마운트되어 이미지에 남지 않는다)
+# 원본 자료(K-water 실적·기상청 관측)는 공개 코드 레포에 두지 않고 Firebase Storage에서 받는다.
+#  - Render 환경변수 DATA_BUCKET = Storage 버킷 이름, DATA_PREFIX = 버킷 안 폴더 (비밀 아님)
+#  - Render Secret File "firebase-key.json" = Firestore에 쓰는 것과 같은 서비스 계정 키
+#  - Storage가 비었거나 실패하면 예전 비공개 데이터 레포(DATA_REPO + Secret File "data_token")로 받는다.
+#    (시크릿은 BuildKit 시크릿으로만 마운트되어 이미지에 남지 않는다)
+ARG DATA_BUCKET
+ARG DATA_PREFIX
 ARG DATA_REPO
-RUN --mount=type=secret,id=data_token,required=true \
-    python scripts/fetch_data.py "$DATA_REPO" /run/secrets/data_token /raw \
+RUN --mount=type=secret,id=firebase-key.json,required=false \
+    --mount=type=secret,id=data_token,required=false \
+    python scripts/fetch_data.py /raw \
  && mkdir -p /app/data \
  && python scripts/import_data.py /raw \
  && (python scripts/import_optional.py /raw \

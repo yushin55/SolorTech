@@ -36,7 +36,12 @@ services:
         value: https://solartech-gold.vercel.app/api/vworld-relay
       - key: VWORLD_RELAY_SECRET
         sync: false
-      # 비공개 데이터 레포(소유자/레포). 읽기 토큰은 Render 대시보드 Secret Files에
-      # 이름 "data_token"으로 직접 넣는다(Blueprint에는 비밀값을 적지 않는다).
+      # 원자료는 Firebase Storage(같은 프로젝트)에서 빌드 때 받는다. 키는 Secret File "firebase-key.json".
+      - key: DATA_BUCKET
+        sync: false
+      - key: DATA_PREFIX
+        sync: false
+      # 예비: Storage가 비었거나 실패하면 비공개 데이터 레포(소유자/레포)에서 받는다.
+      # 읽기 토큰은 Render 대시보드 Secret Files에 이름 "data_token"으로 직접 넣는다.
       - key: DATA_REPO
         sync: false
