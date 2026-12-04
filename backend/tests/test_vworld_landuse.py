@@ -217,3 +217,16 @@ def test_ecology_grades_parse_gml(monkeypatch):
     assert result["grade"] == 1 and result["vegetation"] == ["II"] and result["features"] == 2
     monkeypatch.delenv("ECOLOGY_API_KEY")
     assert ecology.grades(_box(127.0, 36.7, 127.001, 36.701)) is None
+
+
+def test_rooftop_softens_land_restrictions():
+    from app import siting_review as sr
+
+    items = [{"id": n, "result": r, "label": "", "reason": t} for n, r, t in [
+        (1, "CHECK", "필지 31대 · 지목 대. 지목에 따라 농지전용·산지일시사용 등 허가 경로가 갈립니다."),
+        (2, "BLOCK", "토지이용계획: 도로(저촉·BLOCK)."), (4, "CHECK", ""), (10, "CHECK", "개발행위허가"),
+        (11, "CHECK", "사업면적 12,739 m² — 용도지역에 따라")]]
+    sr._soften_for_rooftop(items, 12739)
+    by_id = {row["id"]: row for row in items}
+    assert by_id[2]["result"] == "CHECK" and "지붕" in by_id[2]["reason"]
+    assert "지목 변경" in by_id[1]["reason"] and by_id[11]["result"] == "PASS"

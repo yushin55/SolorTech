@@ -380,6 +380,12 @@ def _apply_land_use(items, land, floating):
 
     def escalate(number, rows, none_text=None):
         row = by_id[number]
+        info = [zone for zone in rows if zone["result"] == "INFO"]
+        if none_text and rows and len(info) == len(rows):
+            # '접함' 같은 참고(INFO) 구역만 있으면 해당 없음 문장에 참고로만 붙인다.
+            escalate(number, [], none_text)
+            row["reason"] += f" 참고: {describe(info)}."
+            return
         if rows and row["result"] == "UNJUDGED":
             row["reason"] = row["reason"].replace(NO_LAND_USE, "").strip()
         if rows:
@@ -520,6 +526,32 @@ def _apply_ecology_and_landslide(items, site, land):
         row["label"] = LABELS[row["result"]]
 
 
+ROOFTOP_NOTE = ("기존 건축물 지붕 설치라 토지 형질변경이 없어 필지의 토지이용 행위제한(도로·철도 저촉 등)은 "
+                "대개 적용되지 않습니다. 토지이용계획확인서로 확인합니다.")
+
+
+def _soften_for_rooftop(items, area):
+    """지붕형: 필지에 걸친 도로·철도 저촉 같은 토지 행위제한은 불가가 아니라 확인 대상으로 낮춘다."""
+    by_id = {row["id"]: row for row in items}
+    for number in (2, 4):
+        row = by_id[number]
+        if row["result"] in ("BLOCK", "CONSULT"):
+            row["result"], row["label"] = "CHECK", LABELS["CHECK"]
+            row["reason"] = f"{ROOFTOP_NOTE} {row['reason']}".strip()
+    first = by_id[1]
+    first["reason"] = (first["reason"].replace("지목에 따라 농지전용·산지일시사용 등 허가 경로가 갈립니다.",
+                                               "지붕 설치는 지목 변경·전용 허가가 필요 없습니다.")
+                       + " 건축물 소유자 동의 또는 지붕 임대차 계약을 확인합니다.")
+    tenth = by_id[10]
+    tenth.update(result="CHECK", label=LABELS["CHECK"],
+                 reason="건축물 지붕 설치는 개발행위허가·농지·산지 전용 대상이 아닙니다. 건축법상 구조안전(하중) 확인과, "
+                        "높이·면적에 따라 공작물 축조신고가 필요한지 확인합니다.")
+    eia = by_id[11]
+    if eia["result"] == "CHECK" and "사업면적" in eia["reason"]:
+        eia.update(result="PASS", label=LABELS["PASS"],
+                   reason=f"지붕 설치는 토지 개발 면적이 없어 소규모 환경영향평가 대상이 아닙니다(필지 {area:,.0f} m²).")
+
+
 def review(target, site_type="floating", capacity_kw=None, project=None):
     project = project or {}
     geometry = target.get("geometry")
@@ -643,6 +675,8 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
         _apply_land_use(items, land, floating)
     if not floating:
         _apply_ecology_and_landslide(items, site, land)
+    if site_type == "building":
+        _soften_for_rooftop(items, area)
 
     decisive = [row for row in items if row["result"] not in ("INFO", "UNJUDGED")]
     overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"
