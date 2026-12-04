@@ -196,3 +196,24 @@ def test_permit_authority_uses_real_names():
     assert jeonnam["submit_to"].startswith("전남광주통합특별시장")
     blank = siting_review.permit_item(None, pnu="4311110100")
     assert "3,000 kW 이하는 충청북도지사" in blank["reason"]
+
+
+def test_ecology_grades_parse_gml(monkeypatch):
+    from shapely.geometry import box as _box
+    from app import ecology
+    gml = ("<wfs:FeatureCollection><gml:featureMember><eco:tbl_opn_eczm><eco:eczm_grad>2</eco:eczm_grad>"
+           "<eco:vtn_evl_grad>II</eco:vtn_evl_grad></eco:tbl_opn_eczm></gml:featureMember><gml:featureMember>"
+           "<eco:tbl_opn_eczm><eco:eczm_grad>1</eco:eczm_grad></eco:tbl_opn_eczm></gml:featureMember></wfs:FeatureCollection>")
+
+    class Response:
+        text = gml
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setenv("ECOLOGY_API_KEY", "test")
+    monkeypatch.setattr(ecology.httpx, "get", lambda *a, **k: Response())
+    result = ecology.grades(_box(127.0, 36.7, 127.001, 36.701))
+    assert result["grade"] == 1 and result["vegetation"] == ["II"] and result["features"] == 2
+    monkeypatch.delenv("ECOLOGY_API_KEY")
+    assert ecology.grades(_box(127.0, 36.7, 127.001, 36.701)) is None

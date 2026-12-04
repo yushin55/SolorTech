@@ -260,7 +260,7 @@ function SiteStep(p: WizardProps & { mappedSite: MapSelection; onPickMappedSite:
     <div className={`site-step climate-site-step mode-${climateMode}`}>
       <div className={`site-panel climate-controls${controlsOpen ? " controls-open" : ""}`}>
         <button className="climate-mobile-toggle" aria-expanded={controlsOpen} onClick={() => setControlsOpen((old) => !old)}>지도 레이어·후보지 설정 {controlsOpen ? "접기" : "열기"}</button>
-        <div className="climate-brand"><Sun size={24} /><div><strong>태양광 지도</strong><span>SOLAR ATLAS</span></div></div>
+        <div className="climate-brand"><Sun size={24} /><div><strong>태양광 지도</strong></div></div>
         <nav className="climate-sections" aria-label="태양광 지도 보기">
           {([{ id: "potential", label: "태양광 잠재량", icon: Sun }, { id: "generation", label: "태양광 발전현황", icon: PanelsTopLeft },
             { id: "regulations", label: "규제요인", icon: ShieldCheck }] as const).map(({ id, label, icon: Icon }) =>
@@ -489,7 +489,7 @@ function WeatherLink({ info }: { info: SiteInfo | null }) {
               {num(info.irradiance_station.distance_km, 1)} km
             </>
           ) : (
-            "100 km 안에 일사 관측 자료가 있는 관측소 없음"
+            "100 km 안에 일사계 관측소가 없어 전국 공통 월별 계수(서울 일사계)로 보정"
           )}
         </dd>
       </div>

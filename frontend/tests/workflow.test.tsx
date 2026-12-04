@@ -562,26 +562,6 @@ it("walks the six-step wizard and warns when the draft changes", async () => {
   await goStep(user, /사업성 결과/);
   await screen.findByText(/설계 조건이 분석 시점과 다릅니다/);
 });
-it("resets validation run selection when switching to another project", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await analyseFromStart(user);
-  await user.click(
-    screen.getByRole("button", { name: "실적 CSV 대조", exact: true }),
-  );
-  await screen.findByText("02. 계량·검증 조건");
-  expect(
-    (screen.getByLabelText("비교할 분석 실행") as HTMLSelectElement).value,
-  ).toBe(runs[0].id);
-  await user.selectOptions(
-    screen.getByRole("combobox", { name: "프로젝트 선택" }),
-    "p2",
-  );
-  await screen.findByText("분석을 먼저 실행하세요");
-  expect(
-    (screen.getByLabelText("비교할 분석 실행") as HTMLSelectElement).value,
-  ).toBe("");
-});
 it("duplicates, re-analyses, registers results for comparison and opens a printable report", async () => {
   const user = userEvent.setup();
   render(<App />);

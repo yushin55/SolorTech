@@ -69,7 +69,12 @@ def main():
         variants["era5_kma_nearest"] = {"score": score(n_result),
                                         "label": "ERA5 × 가장 가까운 기상청 일사계 월별 보정"}
         candidates["era5_kma_nearest"] = (n_months, n_days, n_result)
-    best = min(variants, key=lambda key: (variants[key]["score"], key != "era5"))
+    best_score = min(variants, key=lambda key: (variants[key]["score"], key != "era5"))
+    # 관측소(일사계)를 전국으로 늘렸으므로 일사 보정은 항상 적용한다(웹 수정 목록 3단계).
+    # 검증 점수는 variants에 그대로 남겨 어느 쪽이 오차가 작았는지 보여 준다.
+    best = next((key for key in ("era5_kma_nearest", "era5_kma") if key in variants), best_score)
+    if best != best_score:
+        print(f"참고: 검증 MAPE 최저는 {variants[best_score]['label']} — 정책상 {variants[best]['label']} 적용")
     months, days, result = candidates[best]
     result["weather_correction"] = {
         "applied": best != "era5", "mode": {"era5_kma": "global", "era5_kma_nearest": "nearest"}.get(best),
@@ -77,9 +82,9 @@ def main():
         "station_factors": {str(stn): {"station": c["station"], "factors": c["factors"], "days": c["days"],
                                        "daily_correlation": c["daily_correlation"], "overall_ratio": c["overall_ratio"]}
                             for stn, c in checks.items()},
-        "variants": variants,
-        "rule": "물리 입력(ERA5 그대로 / 단일 관측소 일사 보정 / 최근접 관측소 일사 보정)을 장소 분리 검증해 "
-                "수상 발전소 월 MAPE가 가장 낮은 쪽을 사용합니다.",
+        "variants": variants, "lowest_error": best_score,
+        "rule": "일사계 관측소가 있으면 가장 가까운 기상청 일사계의 월별 보정을 항상 적용합니다. "
+                "ERA5 그대로·단일 관측소·최근접 관측소 입력의 장소 분리 검증 오차는 variants에 함께 기록합니다.",
     }
     write_outputs(months, days, result)
     print("기상 입력:", variants[best]["label"])

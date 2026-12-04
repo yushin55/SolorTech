@@ -10,14 +10,9 @@ import {
 const PROJECT_KEY = "solar-project-v2";
 import type { ReactNode } from "react";
 import {
-  ChartLine,
   CircleHelp,
   ClipboardCheck,
-  CloudSun,
-  Database,
-  Factory,
   FileText,
-  FileUp,
   GitCompareArrows,
   Search,
 } from "lucide-react";
@@ -58,17 +53,13 @@ import {
   gradeOf,
   mappedCandidate,
 } from "./mapData";
-import Validation from "./Validation";
-import SolarTech from "./SolarTech";
 import { GuidePanel } from "./Guide";
 import type { GuideKey } from "./Guide";
-import type { AssetImportResult, AssetInputs } from "./SolarTech";
-import { ModelValidation, PlantRecords, WeatherValidation } from "./Records";
 import { GLOSSARY } from "./Steps";
 import { basisLabel, energyBand } from "./energyBasis";
 import ReportBody from "./Report";
 
-type Page = "review" | "data" | "assets" | "weather" | "model" | "compare" | "validation" | "report";
+type Page = "review" | "compare" | "report";
 type Modal =
   | { kind: "project"; project?: Project }
   | { kind: "candidate"; candidate: Candidate; isNew?: boolean }
@@ -79,11 +70,6 @@ const icons: Record<Page, LucideIcon> = {
   review: ClipboardCheck,
   compare: GitCompareArrows,
   report: FileText,
-  data: Database,
-  assets: Factory,
-  weather: CloudSun,
-  model: ChartLine,
-  validation: FileUp,
 };
 const compareKey = (projectId: string) => `solar-compare-${projectId}`;
 function readRegistered(projectId: string): string[] | null {
@@ -103,7 +89,7 @@ function writeRegistered(projectId: string, ids: string[]) {
 }
 const pages: {
   id: Page;
-  group: "검토" | "근거 데이터" | "도구";
+  group: "검토";
   label: string;
   hint: string;
   title: string;
@@ -133,50 +119,6 @@ const pages: {
     hint: "인쇄·PDF·CSV",
     title: "사업 검토 보고서",
     description: "입력 조건과 6단계 산정 근거를 담은 결과를 저장합니다.",
-  },
-  {
-    id: "data",
-    group: "근거 데이터",
-    label: "운영실적",
-    hint: "K-water 27곳 일별 기록",
-    title: "K-water 운영실적 데이터",
-    description:
-      "아산정수장 일 발전량과 26개 발전소 일 전력거래량을 품질 점검하고 같은 날짜의 물리 모델과 비교합니다.",
-  },
-  {
-    id: "assets",
-    group: "근거 데이터",
-    label: "설비정보·발전실적",
-    hint: "SolarTech 엑셀·ZIP 실적",
-    title: "SolarTech 설비정보·발전실적",
-    description:
-      "SolarTech 엑셀의 발전소·모듈·인버터 제원을 조회해 사업성 검토로 가져오고, ZIP 발전실적을 완료된 분석과 같은 기간으로 대조합니다.",
-  },
-  {
-    id: "weather",
-    group: "근거 데이터",
-    label: "기상 관측 검증",
-    hint: "기상청 일사계·평년값",
-    title: "기상 관측 검증",
-    description:
-      "ERA5 재분석 일사량을 기상청 ASOS 일사계 관측과 비교해 보정하고, 기상청 평년값(1991~2020)과 기후조건을 대조합니다.",
-  },
-  {
-    id: "model",
-    group: "근거 데이터",
-    label: "보정 모델 검증",
-    hint: "처음 보는 발전소 예측 오차",
-    title: "운영실적 보정 모델 검증",
-    description:
-      "발전소를 하나씩 빼고 학습해 예측하는 장소 분리 검증으로 물리 모델 대비 오차 개선을 확인합니다.",
-  },
-  {
-    id: "validation",
-    group: "도구",
-    label: "실적 CSV 대조",
-    hint: "새 계량 자료 비교",
-    title: "신규 실적 CSV 대조",
-    description: "계량 자료를 올리면 해당 날짜의 실제 기상으로 설계안을 계산해 월별로 비교합니다.",
   },
 ];
 const axis = { fill: "#6b7280", fontSize: 12 };
@@ -831,16 +773,6 @@ export default function App() {
       handleError(e);
     }
   }
-  /** SolarTech 엑셀 발전소 → 후보지 + 설계안 (이미 가져온 발전소는 기존 후보지를 연다). */
-  async function importAsset(assetId: string, values: AssetInputs) {
-    const result = await mutate<AssetImportResult>(`/projects/${projectId}/solartech-assets/${assetId}`, "POST", values);
-    await refreshWorkspace(projectId);
-    setCandidateId(result.candidate.id);
-    setDesignId(result.design?.id || "");
-    setHistoryId("");
-    setPage("review");
-    setNotice(result.already_imported ? "이미 가져온 발전소입니다. 기존 후보지를 열었습니다." : "엑셀 설비정보로 후보지와 설계안을 만들었습니다.");
-  }
   function selectCandidate(id: string) {
     setCandidateId(id);
     setDesignId(workspace?.designs.find((d) => d.candidate_id === id)?.id || "");
@@ -1048,7 +980,7 @@ export default function App() {
           <small>태양광 입지·사업성 분석 플랫폼</small>
         </a>
         <nav className="nav" aria-label="화면">
-          {(["검토", "근거 데이터", "도구"] as const).map((group) => (
+          {(["검토"] as const).map((group) => (
             <div className="nav-group" key={group} aria-label={group} role="group">
               {pages
                 .filter((n) => n.group === group)
@@ -1277,10 +1209,6 @@ export default function App() {
                   )}
               />
             )}
-            {page === "data" && <PlantRecords onError={handleError} />}
-            {page === "assets" && <SolarTech onImport={importAsset} runs={workspace.runs} />}
-            {page === "model" && <ModelValidation onError={handleError} />}
-            {page === "weather" && <WeatherValidation onError={handleError} />}
             {page === "compare" && (() => {
               const q = compareQuery.trim().toLowerCase();
               const items = registeredLive
@@ -1415,14 +1343,6 @@ export default function App() {
                 </div>
               );
             })()}
-            {page === "validation" && (
-              <Validation
-                key={projectId}
-                run={activeRun?.result ? activeRun : null}
-                runs={latestRuns}
-                onError={handleError}
-              />
-            )}
             {page === "report" &&
               (result ? (
                 <>

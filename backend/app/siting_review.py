@@ -21,7 +21,7 @@ from pyproj import Transformer
 from shapely.geometry import Point, shape
 from shapely.ops import transform
 
-from . import geocoding, landuse, lawapi, regulations, roofprints, siting_ordinances, vworld
+from . import ecology, geocoding, landuse, lawapi, regulations, roofprints, siting_ordinances, vworld
 
 logger = logging.getLogger(__name__)
 # UNJUDGED(미판정, 26판): 데이터 미연결·호출 실패. 회색으로 따로 세고 종합 판정 순서에서 뺀다.
@@ -29,6 +29,7 @@ RANK = {"BLOCK": 5, "COND": 4, "CONSULT": 3, "CHECK": 2, "PASS": 1, "INFO": 0, "
 LABELS = {"BLOCK": "설치 불가", "COND": "조건부 가능", "CONSULT": "기관 협의·심의 필요",
           "CHECK": "조례·현장 확인 필요", "INFO": "참고", "PASS": "문제 없음", "UNJUDGED": "미판정"}
 NO_LAND_USE = "토지이용계획(VWorld)을 받지 못해 판정하지 않았습니다(미판정)."
+REGIONAL_PASS = ("경기기후플랫폼 규제 레이어와 겹치지 않습니다.", "경기 상수원보호구역 레이어와 겹치지 않습니다.")
 DISCLAIMER = ("1차 검토 결과입니다. 개발행위허가 등은 허가권자의 재량 판단이 들어가므로 최종 허가 여부는 "
               "해당 시·군 사전협의로 확인해야 합니다. 법률 자문이 아닙니다.")
 AS_OF = "2026-12-04"
@@ -382,6 +383,10 @@ def _apply_land_use(items, land, floating):
         if rows and row["result"] == "UNJUDGED":
             row["reason"] = row["reason"].replace(NO_LAND_USE, "").strip()
         if rows:
+            # 전국 자료(VWorld)로 판정했으면 경기 레이어 '겹치지 않습니다' 문장은 뺀다(26판 0-1-1).
+            for sentence in REGIONAL_PASS:
+                row["reason"] = row["reason"].replace(sentence, "").strip()
+        if rows:
             worst = max((zone["result"] for zone in rows), key=RANK.get)
             row["result"] = _stricter(row["result"], worst)
             row["reason"] += f" 토지이용계획: {describe(rows)}."
@@ -408,7 +413,14 @@ def _apply_land_use(items, land, floating):
         row["result"] = _stricter("CHECK", row["result"]) if row["result"] != "UNJUDGED" else "CHECK"
         row["label"] = LABELS[row["result"]]
     unmatched = [zone for zone in zones if zone["item"] is None and zone["result"] != "PASS"]
-    escalate(2, landuse.for_item(land, 2) + unmatched, "토지이용계획(VWorld)에 보호지역 표시가 없습니다.")
+    escalate(2, landuse.for_item(land, 2) + unmatched, "토지이용계획상 보호지역·보전지역에 해당하지 않습니다.")
+    # '직접 확인할 것'은 매칭되지 않은 이름이 있을 때만(26판). 정상이면 신청 서류 안내로.
+    unknown_names = [zone["name"] for zone in unmatched if zone.get("code") is None]
+    if unknown_names:
+        by_id[2]["needs_manual_check"] = [f"토지이용계획확인서로 행위제한 확인: {', '.join(unknown_names)}"]
+    else:
+        by_id[2]["needs_manual_check"] = []
+        by_id[2]["reason"] += " 허가 신청 시 토지이용계획확인서를 발급해 첨부합니다."
     military = landuse.for_item(land, 3)
     if military:
         if by_id[3]["result"] == "UNJUDGED":
@@ -424,7 +436,7 @@ def _apply_land_use(items, land, floating):
     if any(zone["code"] == "K06" and zone["result"] == "BLOCK" for zone in water):
         by_id[5]["data_sources"] = list(dict.fromkeys(by_id[5]["data_sources"] + [vworld.SOURCE]))
         water = [zone for zone in water if zone["code"] != "K06"]  # 항목 5 본문이 이미 상수원보호구역 판정
-    escalate(5, water, "토지이용계획(VWorld)에 상수원보호구역·수변구역 표시가 없습니다.")
+    escalate(5, water, "토지이용계획상 상수원보호구역·수변구역·특별대책지역에 해당하지 않습니다.")
     # 10 개발행위허가·산지·농지: VWorld로 지목·용도지역을 받았으니 '연결 전' 대신 실제 근거로 안내
     if not floating and by_id[10]["result"] == "UNJUDGED":
         categories = sorted({p["category"] for p in parcels if p.get("category")})
@@ -434,7 +446,21 @@ def _apply_land_use(items, land, floating):
             + " 기준으로 개발행위허가(국토계획법), 농지 타용도 일시사용(농지법), 산지일시사용(준보전산지) 중 허가 경로가 정해집니다."),
             needs_manual_check=["용도지역별 개발행위 규모 한도(조례)"])
         by_id[10]["data_sources"] = list(dict.fromkeys(by_id[10]["data_sources"] + [vworld.SOURCE]))
-    for number in (6, 7, 8, 10, 11):
+    # 6 하천·수면(지상): 토지이용계획 하천구역·소하천구역·공유수면 또는 지목 하천(천)·구거(구)
+    if not floating:
+        river_zones = landuse.for_item(land, 6)
+        river_land = sorted({p["category"] for p in parcels if p.get("category") in ("천", "구")})
+        row = by_id[6]
+        row["data_sources"] = list(dict.fromkeys(row["data_sources"] + [vworld.SOURCE]))
+        if river_zones or river_land:
+            names = [zone["name"] for zone in river_zones] + [{"천": "지목 하천", "구": "지목 구거"}[c] for c in river_land]
+            row.update(result=_stricter("CONSULT", max((z["result"] for z in river_zones), key=RANK.get, default="CONSULT")),
+                       reason=f"{', '.join(names)}이(가) 있어 하천·소하천 점용허가를 받거나 해당 부분을 사업구역에서 제척해야 합니다.",
+                       needs_manual_check=[])
+        else:
+            row.update(result="PASS", needs_manual_check=[],
+                       reason="토지이용계획상 하천구역·소하천구역·공유수면에 해당하지 않으며, 지목에 하천·구거가 없습니다.")
+    for number in (7, 8, 10, 11) if not floating else (6, 7, 8, 10, 11):
         escalate(number, landuse.for_item(land, number))
     # 8 경사도: VWorld 지목으로 임야(산지) 여부를 정한다 — "VWorld 연결 전" 수동 확인 안내를 바꾼다.
     slope = by_id[8]
@@ -456,6 +482,41 @@ def _apply_land_use(items, land, floating):
             if "용도지역" not in by_id[number]["reason"]:
                 by_id[number]["reason"] += f" 용도지역: {', '.join(zoning)}."
     for row in items:
+        row["label"] = LABELS[row["result"]]
+
+
+def _apply_ecology_and_landslide(items, site, land):
+    """생태자연도(부록 E ④, 항목 11)와 산지 산사태 위험(부록 E ⑤ WMS만일 때 규칙, 항목 8)."""
+    by_id = {row["id"]: row for row in items}
+    eia = by_id[11]
+    try:
+        eco = ecology.grades(site)
+    except Exception as error:  # 판정 전체를 멈추지 않는다
+        logger.warning("ecology failed: %s", error)
+        eco = None
+    if eco is None:
+        eia["reason"] += (" 생태자연도 등급은 국립생태원 API 연결 전이라 미판정입니다."
+                          if not ecology.configured() else " 생태자연도 등급을 받지 못해 미판정입니다.")
+        eia["needs_manual_check"] = list(dict.fromkeys(eia["needs_manual_check"] + ["생태자연도 등급(환경공간정보서비스 EGIS)"]))
+    elif eco["grade"] in (1, 2):
+        text = {1: "생태자연도 1등급 권역과 겹칩니다. 조례에 1등급 불가 규정이 있으면 설치할 수 없고, 환경영향평가 대상이면 회피지역입니다.",
+                2: "생태자연도 2등급 권역과 겹칩니다. 환경영향평가 대상이면 식생 등급에 따라 회피 또는 신중 검토 대상입니다."}[eco["grade"]]
+        if eco["vegetation"]:
+            text += f" 식생 평가 등급: {', '.join(eco['vegetation'])}."
+        eia["result"] = _stricter(eia["result"], "CHECK")
+        eia["reason"] += " " + text
+        eia["data_sources"] = list(dict.fromkeys(eia["data_sources"] + [ecology.SOURCE]))
+    else:
+        eia["reason"] += " 생태자연도 1·2등급 권역과 겹치지 않습니다." if eco["features"] else " 생태자연도 등급 구역 자료가 없습니다(3등급·미지정)."
+        eia["data_sources"] = list(dict.fromkeys(eia["data_sources"] + [ecology.SOURCE]))
+    # 산사태위험지도: WFS 등급 연결 전(부록 E ⑤ 개발 단계 확인) → 산지면 CHECK + 재해위험성 검토의견서 안내
+    forest = any(p.get("category") == "임" for p in land.get("parcels", []))
+    if forest:
+        slope = by_id[8]
+        slope["result"] = _stricter(slope["result"], "CHECK")
+        slope["reason"] += " 산지라 산사태 위험 확인이 필요하며, 허가 신청 시 재해위험성 검토의견서를 제출해야 합니다."
+        slope["needs_manual_check"] = list(dict.fromkeys(slope["needs_manual_check"] + ["산사태위험지도 등급(산림청)"]))
+    for row in (eia, by_id[8]):
         row["label"] = LABELS[row["result"]]
 
 
@@ -537,8 +598,8 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
                               manual=["수면 유형·관리주체 확인"] + (["조례 수면 조항 확인"] if rule else []),
                               submit_to="수면 관리주체"))
     else:
-        items.append(item(6, "하천구역·수면", "PASS", "지상 부지라 하천 점용 판정 대상이 아닙니다.",
-                          manual=["부지에 하천구역·구거가 포함되는지"]))
+        items.append(item(6, "하천구역·수면", "UNJUDGED", NO_LAND_USE + " 하천구역·구거가 포함되면 점용허가 또는 제척이 필요합니다.",
+                          [law("하천법", "제33조"), law("소하천정비법", "제14조")]))
     # 7 이격거리
     items.append(setback_item(site, ordinance, site_type, project))
     # 8 경사도
@@ -580,6 +641,8 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
 
     if land["status"] == "ok":
         _apply_land_use(items, land, floating)
+    if not floating:
+        _apply_ecology_and_landslide(items, site, land)
 
     decisive = [row for row in items if row["result"] not in ("INFO", "UNJUDGED")]
     overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"

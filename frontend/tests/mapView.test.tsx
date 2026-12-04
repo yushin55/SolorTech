@@ -299,12 +299,15 @@ describe("climate-style map workspace", () => {
   it("opens an installed facility popup and changes views without recreating the map", async () => {
     const fetch = mockApi();
     const fallback = fetch.getMockImplementation()!;
-    const asset = { id: "asset1", name: "등록 옥상 발전소", latitude: 37.25, longitude: 127, capacity_kw: 42, site_type_raw: "건축물", address: "등록 주소" };
-    fetch.mockImplementation(async (url) => url.endsWith("/solartech/assets") ? response({ assets: [asset] }) : fallback(url));
+    const plant = { id: "kw1", name: "K-water 정수장", latitude: 37.25, longitude: 127, capacity_kw: 42, type: "plant", address: "등록 주소" };
+    fetch.mockImplementation(async (url) => url.endsWith("/plants") ? response({ plants: [plant] }) : fallback(url));
     const regulationContainer = document.createElement("div");
     document.body.append(regulationContainer);
     const onPickPlant = vi.fn(async () => {});
     const { container, map, props, rerender, unmount } = renderMap({ climateMode: "generation", regulationContainer, onPickPlant });
+    // 기존 발전소(K-water)는 기본으로 꺼져 있고, 등록 설비정보 토글은 없다.
+    expect(screen.queryByText("등록 설비정보")).toBeNull();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /K-water 운영시설/ }));
     await waitFor(() => expect(container.querySelector(".climate-facility-pin")).toBeTruthy());
     expect(container.querySelectorAll(".climate-summary")).toHaveLength(1);
     fireEvent.click(container.querySelector(".climate-facility-pin")!);
@@ -374,8 +377,9 @@ describe("Leaflet runtime and geometry editing", () => {
     });
     // 후보지가 없어도 그리는 중인 경계(점선·꼭짓점)가 지도에 보여야 한다.
     const drawn: L.Layer[] = [];
-    map.eachLayer((layer) => { if (layer instanceof L.CircleMarker || (layer instanceof L.Polyline && !(layer instanceof L.Polygon))) drawn.push(layer); });
-    expect(drawn.filter((layer) => layer instanceof L.CircleMarker)).toHaveLength(3);
+    map.eachLayer((layer) => { if ((layer instanceof L.Marker && layer.dragging) || (layer instanceof L.Polyline && !(layer instanceof L.Polygon))) drawn.push(layer); });
+    // 꼭짓점은 저장 전에도 끌어서 옮길 수 있는 마커다.
+    expect(drawn.filter((layer) => layer instanceof L.Marker && layer.options.draggable)).toHaveLength(3);
     expect(drawn.some((layer) => layer instanceof L.Polyline && (layer as L.Polyline).options.dashArray === "8 5" && layer.options.pane === "drawing")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "경계 저장 (3)" }));
     await waitFor(() => expect(onAddCandidate).toHaveBeenCalledTimes(1));

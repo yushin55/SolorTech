@@ -63,7 +63,8 @@ steps:
         # Secret Manager에 있는 키만 연결한다(없는 키는 건너뜀). 이름은 docs/cloud-run.md 3단계.
         SECRETS=""
         for pair in VWORLD_API_KEY:vworld-api-key VWORLD_RELAY_SECRET:vworld-relay-secret \
-                    GG_CLIMATE_API_KEY:gg-climate-api-key LAW_API_OC:law-api-oc KAKAO_REST_API_KEY:kakao-rest-api-key; do
+                    GG_CLIMATE_API_KEY:gg-climate-api-key LAW_API_OC:law-api-oc KAKAO_REST_API_KEY:kakao-rest-api-key \
+                    ECOLOGY_API_KEY:ecology-api-key; do
           name=$${pair#*:}
           if gcloud secrets describe "$$name" >/dev/null 2>&1; then
             SECRETS="$$SECRETS$${SECRETS:+,}$${pair%%:*}=$$name:latest"

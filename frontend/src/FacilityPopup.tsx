@@ -14,7 +14,7 @@ export default function FacilityPopup({ facility, onClose, onReview }: {
     site_type: "land", ...(facility.source === "kwater" ? { reference_plant_id: facility.id } : { solartech_asset_id: facility.id }) };
   return <section className="facility-popup" aria-label="발전소 정보">
     <header><div><span>발전소 정보</span><h3>{facility.name}</h3></div><button className="close" aria-label="발전소 정보 닫기" onClick={onClose}>×</button></header>
-    <dl className="facility-facts"><div><dt>자료 출처</dt><dd>{facility.source === "kwater" ? "K-water 운영실적" : "등록 설비정보"}</dd></div>
+    <dl className="facility-facts"><div><dt>구분</dt><dd>{facility.source === "kwater" ? "K-water 운영시설" : "기존 발전소"}</dd></div>
       {facility.address && <div><dt>주소</dt><dd>{facility.address}</dd></div>}
       <div><dt>설치용량</dt><dd>{num(facility.capacity_kw, 1)} kW</dd></div>
       <div><dt>위도 / 경도</dt><dd>{num(facility.latitude, 5)} / {num(facility.longitude, 5)}</dd></div></dl>

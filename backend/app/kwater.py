@@ -43,10 +43,10 @@ TYPE_LABELS = {
 
 # id, source column name, type, lat, lon, coordinate basis
 _SETTLEMENT_PLANTS = [
-    ("daebul", "대불태양광", "unknown", 34.908690, 126.505088, "현장 주소 지도 확인(전남 무안 몽탄면 몽탄로 1140)"),
+    ("daebul", "대불태양광", "plant", 34.908690, 126.505088, "현장 주소 지도 확인(전남 무안 몽탄면 몽탄로 1140)"),
     ("gosan-plant", "고산정수장태양광", "plant", 35.977791, 127.227034, "현장 주소 지도 확인(전북 완주군 고산면 성재리 27(여과지))"),
     ("hapcheon-floating-2", "합천수상태양광#2", "floating", 35.560355, 128.030955, "현장 주소 지도 확인(경남 합천군 용주면 죽죽리 8)"),
-    ("hwangji", "황지태양광", "unknown", 37.209902, 128.988122, "현장 주소 지도 확인(강원 태백시 구와우길 66)"),
+    ("hwangji", "황지태양광", "plant", 37.209902, 128.988122, "현장 주소 지도 확인(강원 태백시 구와우길 66)"),
     ("cheongju-plant", "청주(정)태양광", "plant", 36.605796, 127.454175, "현장 주소 지도 확인(충북 청주시 서원구 성화동 286)"),
     ("boryeong-plant", "보령정수장태양광", "plant", 36.259383, 126.629980, "현장 주소 지도 확인(충남 보령시 웅천읍 평리 수자원공사길 98)"),
     ("cheonan-plant", "천안(정)태양광", "plant", 36.745624, 127.148275, "현장 주소 지도 확인(충남 천안시 동남구 풍세면 미죽리 121-8)"),
@@ -60,9 +60,9 @@ _SETTLEMENT_PLANTS = [
     ("haepyeong-basin", "해평(침)태양광", "basin", 36.168593, 128.389972, "현장 주소 지도 확인(경북 구미시 해평면 성수문량길 467-69)"),
     ("deokso-plant-2", "덕소(정) 제2태양광", "plant", 37.587332, 127.242044, "현장 주소 지도 확인(경기도 남양주시 와부읍 도곡리 100)"),
     ("gumi-plant-2", "구미(정) 제2태양광", "plant", 36.166949, 128.376807, "현장 주소 지도 확인(경북 구미시 고아읍 괴평리 409-3)"),
-    ("goseong", "고성(조) 태양광", "unknown", 34.985972, 128.245686, "현장 주소 지도 확인(경남 고성군 상리면 부포리 100)"),
+    ("goseong", "고성(조) 태양광", "land", 34.985972, 128.245686, "현장 주소 지도 확인(경남 고성군 상리면 부포리 100)"),
     ("boryeong-floating", "보령수상태양광", "floating", 36.255720, 126.672220, "현장 주소 지도 확인(충남 보령시 미산면 용수리 2-4)"),
-    ("sihwa-bangameori", "시화방아머리태양광", "unknown", 37.291699, 126.579793, "현장 주소 지도 확인(경기도 안산시 대부북동 1982)"),
+    ("sihwa-bangameori", "시화방아머리태양광", "land", 37.291699, 126.579793, "현장 주소 지도 확인(경기도 안산시 대부북동 1982)"),
     ("siheung-plant-2", "시흥(정)태양광#2", "plant", 37.351791, 126.792585, "현장 주소 지도 확인(경기도 안산시 단원구 선부동 1169)"),
     ("chungju-floating", "충주수상태양광", "floating", 36.926249, 128.062698, "현장 주소 지도 확인(충북 제천시 한수면 북노리 64)"),
     ("gumi-plant-3", "구미(정)제3태양광", "plant", 36.166949, 128.376807, "현장 주소 지도 확인(경북 구미시 고아읍 괴평리 409-3)"),
@@ -70,6 +70,13 @@ _SETTLEMENT_PLANTS = [
     ("seokseong-plant", "석성(정)탄소중립태양광", "plant", 36.273088, 126.974690, "현장 주소 지도 확인(충남 부여군 석성면 왕릉로 371)"),
     ("chungjudam-floating-3", "충주댐수상태양광#3", "floating", 36.922062, 128.064841, "현장 주소 지도 확인(충북 제천시 한수면 상노리 188-2)"),
 ]
+# 팀 확인(웹 수정 목록 기타): 유형 이름을 더 구체적으로 보여 줄 발전소.
+TYPE_LABEL_OVERRIDES = {
+    "deokso-plant": "정수장 부지(여과지동)",
+    "deokso-plant-2": "정수장 부지(정수지)",
+    "goseong": "조절지 부지(육상형 추정)",
+    "sihwa-bangameori": "육상(풍력단지 부지)",
+}
 ASAN = ("asan-2", "아산정수장 2차발전설비", "plant", 36.7899, 127.0027, "아산시 행정중심")
 
 
@@ -79,7 +86,7 @@ def _plant(row, capacity_kw, data_kind, source):
     identifier, name, kind, latitude, longitude, basis = row
     factors = site_factors(latitude, longitude)
     tilt, tilt_basis = factors["optimal_tilt"], factors["tilt_basis"]
-    return {"id": identifier, "name": name, "type": kind, "type_label": TYPE_LABELS[kind],
+    return {"id": identifier, "name": name, "type": kind, "type_label": TYPE_LABEL_OVERRIDES.get(identifier, TYPE_LABELS[kind]),
             "capacity_kw": float(capacity_kw), "latitude": latitude, "longitude": longitude,
             "coordinate_basis": basis if basis.startswith("현장 주소") else basis + " · OSM Nominatim 지오코딩(±수 km, 배열 위치 아님)",
             "tilt": float(tilt), "azimuth": 180., "orientation_basis": f"설비 제원 미확보 → 가이드라인 {tilt_basis}·정남향 가정",

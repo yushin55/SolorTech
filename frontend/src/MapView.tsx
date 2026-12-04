@@ -50,6 +50,8 @@ export const IDENTIFY_TIMEOUT_MS = 12000;
 
 export const SATELLITE_ZOOM = 17;
 export type ClimateMode = "potential" | "generation" | "regulations";
+const NO_ASSETS: MapFacility[] = [];
+
 type Props = {
   candidate: Candidate | null;
   result: Result | null;
@@ -231,11 +233,12 @@ export default function MapView({
   const [selectionError, setSelectionError] = useState("");
   const [plants, setPlants] = useState<Plant[]>([]);
   const [plantError, setPlantError] = useState("");
-  const [assets, setAssets] = useState<MapFacility[]>([]);
+  const assets = NO_ASSETS; // 등록 설비정보 레이어는 웹 수정 목록에 따라 제거
   const [activeFacility, setActiveFacility] = useState<MapFacility | null>(null);
   // K-water 운영시설 아이콘은 기본으로 끈다(멘토 피드백: 첫 화면에 기존 K-water 자료를 띄우지 않음).
   const [facilityHidden, setFacilityHidden] = useState<string[]>(climateMode ? ["kwater"] : []);
   const [overlayOpacity, setOverlayOpacity] = useState(35);
+  const [showSavedPins, setShowSavedPins] = useState(false);
   const [siteTab, setSiteTab] = useState<SiteTab>("overview");
   const [showSavedDetails, setShowSavedDetails] = useState(true);
   const regionPoint = selection?.findKind === "region" ? selection : null;
@@ -317,18 +320,6 @@ export default function MapView({
       .catch(() => { if (!controller.signal.aborted) setPlantError("K-water 시설 위치를 불러오지 못했습니다."); });
     return () => controller.abort();
   }, []);
-  useEffect(() => {
-    if (!climateMode) return;
-    const controller = new AbortController();
-    void api<{ assets: { id: string; name: string; latitude: number | null; longitude: number | null; capacity_kw: number | null; site_type_raw: string | null; address: string | null }[] }>("/solartech/assets", { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) setAssets((data.assets || []).filter((asset) => asset.latitude != null && asset.longitude != null).map((asset) => ({
-        id: asset.id, name: asset.name, latitude: asset.latitude!, longitude: asset.longitude!, capacity_kw: asset.capacity_kw,
-        address: asset.address, source: "solartech", kind: asset.site_type_raw?.includes("수상") ? "water" : asset.site_type_raw?.match(/건축|옥상|지붕/)
-          ? "building" : asset.site_type_raw?.match(/지상|육상/)? "land" : "other",
-      }))); })
-      .catch(() => { if (!controller.signal.aborted) setPlantError("등록 설비정보의 위치를 불러오지 못했습니다."); });
-    return () => controller.abort();
-  }, [!!climateMode]);
   useEffect(() => {
     if (!ready || !map.current) return;
     const group = L.layerGroup().addTo(map.current);
@@ -569,7 +560,7 @@ export default function MapView({
       // The selected site's module layout stays visible; its name is in the page header.
       if (climateMode) {
         const item = candidates.find((entry) => entry.id === p.id);
-        if (!item) continue;
+        if (!item || (!showSavedPins && !selected)) continue;
         const kind = item.site_type === "floating" || item.site_type === "basin" ? "water" : item.site_type === "building" ? "building" : "land";
         if (item.geometry) L.geoJSON(item.geometry, {
           style: { color: selected ? "#facc15" : FIND[kind].stroke, fillColor: FIND[kind].fill, fillOpacity: overlayOpacity / 100,
@@ -642,6 +633,7 @@ export default function MapView({
     result,
     !!climateMode,
     overlayOpacity,
+    showSavedPins,
   ]);
   useEffect(() => {
     const m = map.current;
@@ -739,31 +731,42 @@ export default function MapView({
     const group = L.layerGroup().addTo(m);
     const points = draft.map((p) => [p[1], p[0]] as L.LatLngTuple);
     // 땅 경계(주황)·건물(하늘색)과 구분되는 진한 분홍, 흰 테두리로 위성 배경에서도 보이게.
-    L.polyline([...points, ...(draft.length > 2 ? [points[0]] : [])], {
+    const closed = () => [...points, ...(points.length > 2 ? [points[0]] : [])];
+    const halo = L.polyline(closed(), {
       pane: "drawing",
       color: "#ffffff",
       weight: 6,
       opacity: 0.9,
       interactive: false,
     }).addTo(group);
-    L.polyline([...points, ...(draft.length > 2 ? [points[0]] : [])], {
+    const line = L.polyline(closed(), {
       pane: "drawing",
       color: "#e11d48",
       weight: 3,
       dashArray: "8 5",
       interactive: false,
     }).addTo(group);
-    points.forEach((p) =>
-      L.circleMarker(p, {
+    // 찍은 꼭짓점은 저장 전에도 끌어서 위치·면적을 조정할 수 있다(웹 수정 목록).
+    points.forEach((p, i) => {
+      const marker = L.marker(p, {
         pane: "drawing",
-        radius: 6,
-        color: "#fff",
-        weight: 2,
-        fillColor: "#e11d48",
-        fillOpacity: 1,
-        interactive: false,
-      }).addTo(group),
-    );
+        draggable: true,
+        bubblingMouseEvents: false,
+        title: `꼭짓점 ${i + 1} · 끌어서 위치 조정`,
+        icon: L.divIcon({ className: "boundary-vertex draft-vertex", html: "<span></span>", iconSize: [16, 16], iconAnchor: [8, 8] }),
+      }).addTo(group);
+      marker.on("click", (event) => L.DomEvent.stopPropagation(event));
+      marker.on("drag", () => {
+        const at = marker.getLatLng();
+        points[i] = [at.lat, at.lng];
+        halo.setLatLngs(closed());
+        line.setLatLngs(closed());
+      });
+      marker.on("dragend", () => {
+        const at = marker.getLatLng();
+        setDraft((previous) => previous.map((v, j) => (j === i ? [at.lng, at.lat] : v)));
+      });
+    });
     return () => {
       group.remove();
     };
@@ -1126,13 +1129,16 @@ export default function MapView({
       { id: "water", label: "수상 시설", kind: "water" }, { id: "other", label: "유형 미등록", kind: "building" }] as const).map(({ id, label: text, kind }) =>
       <label className={`climate-layer-row ${id}`} key={id}><input type="checkbox" checked={!facilityHidden.includes(id)} onChange={() => setFacilityHidden((old) => old.includes(id) ? old.filter((value) => value !== id) : [...old, id])} />
         <i dangerouslySetInnerHTML={{ __html: typeIconSvg(kind, 15) }} />{text}</label>)}
-    <p className="climate-control-caption">자료 출처</p>
-    {([ ["kwater", "K-water 운영시설", plants.length], ["solartech", "등록 설비정보", assets.length] ] as const).map(([id, text, count]) =>
+    <p className="climate-control-caption">기존 발전소</p>
+    {([ ["kwater", "K-water 운영시설", plants.length] ] as const).map(([id, text, count]) =>
       <label className="climate-layer-row" key={id}><input type="checkbox" checked={!facilityHidden.includes(id)} onChange={() => setFacilityHidden((old) => old.includes(id) ? old.filter((value) => value !== id) : [...old, id])} />{text}<span>{count}</span></label>)}
     <p className="climate-control-caption">부지 경계</p>
     {KINDS.map((kind) => <label className="climate-layer-row" key={kind}><input type="checkbox" checked={!hidden.includes(kind)} onChange={() => setHidden((old) => old.includes(kind) ? old.filter((value) => value !== kind) : [...old, kind])} />
       <i className="boundary-key" style={{ background: FIND[kind].fill }} />{FIND[kind].label}<span>{layers[kind]?.total ?? "—"}</span></label>)}
-    <label className="climate-opacity">경계 채우기<input aria-label="부지 경계 불투명도" type="range" min={0} max={80} value={overlayOpacity} onChange={(e) => setOverlayOpacity(Number(e.target.value))} /><span>{overlayOpacity}%</span></label>
+    <p className="climate-control-caption">저장된 후보지 위치</p>
+    <label className="climate-layer-row saved"><input type="checkbox" checked={showSavedPins} onChange={() => setShowSavedPins((old) => !old)} />저장된 후보지 표시<span>{candidates.length}</span></label>
+    <label className="climate-opacity" title="지도에 그린 부지 경계 안쪽 색의 진하기입니다. 0%면 테두리만 보입니다.">경계 채우기<input aria-label="부지 경계 불투명도" type="range" min={0} max={80} value={overlayOpacity} onChange={(e) => setOverlayOpacity(Number(e.target.value))} /><span>{overlayOpacity}%</span></label>
+    <p className="climate-control-note">경계 채우기: 부지 경계 안쪽 색의 진하기(0%는 테두리만).</p>
     {climateMode === "potential" && <p className="climate-control-note">지도의 경계를 선택하면 해당 부지의 설치 잠재량을 계산합니다.</p>}
   </div><Regulations map={ready ? map.current : null} hiddenPanel={!!climateMode && climateMode !== "regulations"} showLayers showReview={!climateMode} target={regulationTarget} /></>;
   const facilityCandidate: Candidate | null = activeFacility ? { id: activeFacility.id, project_id: "", name: activeFacility.name,
@@ -1246,7 +1252,7 @@ export default function MapView({
           }} />}
       <div className="map-canvas">
         <div className="map-host" ref={host} aria-label="태양광 후보지 지도" />
-        {climateMode && <div className="climate-map-title"><span>{climateMode === "potential" ? "설치 잠재량" : climateMode === "generation" ? "태양광 발전현황" : "규제요인 검토"}</span><small>{plants.length + assets.length}개 등록 시설 · 선택 부지 분석</small></div>}
+        {climateMode && <div className="climate-map-title"><span>{climateMode === "potential" ? "설치 잠재량" : climateMode === "generation" ? "태양광 발전현황" : "규제요인 검토"}</span><small>{plants.length}개 기존 발전소 · 선택 부지 분석</small></div>}
         {climateMode && activeFacility && <div className="climate-map-popup"><FacilityPopup facility={activeFacility} onClose={() => setActiveFacility(null)}
           onReview={activeFacility.plant && onPickPlant ? () => { void onPickPlant(activeFacility.plant!).catch((cause) => setPlantError(String(cause))); setActiveFacility(null); } : undefined} /></div>}
         {climateMode && !activeFacility && picked && <div className="climate-map-popup"><SelectedSite {...selectionProps} tab="overview" /></div>}
@@ -1343,7 +1349,7 @@ export default function MapView({
       </div>
       <aside className={`rank-panel${climateMode ? " climate-summary" : ""}`} aria-label="선택 부지 상세 정보" ref={infoPanel}>
         {climateMode === "regulations" && regulationTarget ? <div className="climate-siting"><SitingReview target={regulationTarget} /></div>
-          : climateMode === "regulations" ? <div className="climate-regulation-intro"><span>REGULATION CHECK</span><h3>선택 부지 규제 검토</h3><p>지도에서 경계를 선택하면 왼쪽 패널에서 전체 경계의 규제 중첩을 확인합니다.</p><ol><li>지도에서 부지 선택</li><li>규제 중첩·미확인 항목 확인</li><li>자료 출처에서 상세 조건 확인</li></ol><small>규제자료는 경기도 제공 범위입니다. 미확인 지역을 설치 가능으로 판정하지 않습니다.</small></div>
+          : climateMode === "regulations" ? <div className="climate-regulation-intro"><span>REGULATION CHECK</span><h3>선택 부지 규제 검토</h3><p>지도에서 경계를 선택하면 왼쪽 패널에서 전체 경계의 규제 중첩을 확인합니다.</p><ol><li>지도에서 부지 선택</li><li>규제 중첩·미확인 항목 확인</li><li>항목별 근거·확인 서류 확인</li></ol><small>VWorld 토지이용계획·지목과 법령 매칭표로 전국을 판정합니다. 자료가 없는 항목은 미판정으로 표시하고 설치 가능으로 판정하지 않습니다.</small></div>
           : <SelectedSite {...selectionProps} key={picked ? `${picked.findKind}/${picked.id}` : regionPoint ? `${regionPoint.latitude}/${regionPoint.longitude}` : activeFacility?.id || candidate?.id || "no-selection"}
               summaryOnly={!!climateMode} tab={climateMode || selectionProps.tab} />}
 

@@ -22,7 +22,8 @@ from app.seed import seed_candidates  # noqa: E402
 def sites(extra):
     points = []  # demo candidates first: they are what a first visitor analyses
     try:
-        for candidate in seed_candidates():
+        for entry in seed_candidates():
+            candidate = entry[0] if isinstance(entry, tuple) else entry  # (candidate, designs)
             points.append((float(candidate["latitude"]), float(candidate["longitude"]), candidate.get("name")))
     except Exception as error:
         print(f"seed candidates skipped: {error}")
