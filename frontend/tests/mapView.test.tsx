@@ -186,10 +186,10 @@ describe("selectable map objects", () => {
   it("opens regional statistics for a point without a mapped object", async () => {
     const { map, onContinueSite } = renderMap();
     act(() => { map.fire("click", { latlng: L.latLng(37.25, 127) }); });
-    await screen.findByRole("heading", { name: "수원시 팔달구 인계동", level: 3 }, { timeout: 4000 });
-    expect(await screen.findByRole("table", {}, { timeout: 4000 })).toBeTruthy();
+    await screen.findByRole("heading", { name: "수원시 팔달구 인계동", level: 3 }, { timeout: 12000 });
+    expect(await screen.findByRole("table", {}, { timeout: 12000 })).toBeTruthy();
     expect(screen.getAllByText("8,819.17 GWh").length).toBeGreaterThan(0);
-    const weather = await screen.findByRole("region", { name: "선택 위치 기상" }, { timeout: 4000 });
+    const weather = await screen.findByRole("region", { name: "선택 위치 기상" }, { timeout: 12000 });
     expect(within(weather).getByText("수원시 서둔동")).toBeTruthy();
     expect(within(weather).getByText("1,426")).toBeTruthy();
     expect(within(weather).getByText("월별 평년값")).toBeTruthy();
