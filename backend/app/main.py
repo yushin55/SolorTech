@@ -19,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
 from . import calibration, energy_cache, generation, kma, kwater, mapfeatures, regulations, roofprints, solar_regions, solartech, stations, weather
+from . import chat_import
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
 from .legacy_data import readable
@@ -27,6 +28,7 @@ from .sitefinder import building_at, find_sites
 from .waterbodies import find_water_bodies
 from .schemas import CandidateCreate, DesignCreate, Equipment, ProjectCreate, ProjectPatch, SolarEstimateRequest, defaults
 from .store import create_repository
+from .support_chat import router as support_chat_router
 from .validation import MAX_BYTES, parse_timestamp, read_csv, validate_measurements
 
 logger = logging.getLogger(__name__)
@@ -250,6 +252,42 @@ def create_app(repository=None, seed=None):
             repo.close()
 
     app = FastAPI(title="태양광 사업 검토 API", version=VERSION, lifespan=lifespan)
+    app.include_router(support_chat_router)
+
+    @app.post("/api/support/file-preview")
+    def chat_file_preview(file: UploadFile = File(...)):
+        try:
+            return chat_import.preview(file.filename or "", file.file.read(MAX_BYTES + 1))
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.post("/api/projects/{identifier}/support/apply")
+    def apply_chat_file(identifier: str, payload: chat_import.ApplyRow, request: Request):
+        repo = request.app.state.repo
+        with repo.lock:
+            find(repo, "projects", identifier)
+            try:
+                action = chat_import.prepare(repo, identifier, payload)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
+            if action["kind"] != "new":
+                return action
+            candidate = action["candidate"]
+            if action["new_site"]:
+                candidate = record(candidate, project_id=identifier, demo=False)
+            design = record({**action["design"], "candidate_id": candidate["id"]},
+                            project_id=identifier, chat_row_key=action["key"])
+            if action["new_site"]:
+                repo.put("candidates", candidate)
+            try:
+                repo.put("designs", design)
+            except Exception:
+                if action["new_site"]:
+                    repo.delete("candidates", candidate["id"])
+                raise
+            touch(repo, identifier)
+            return {"kind": "applied", "candidate": candidate, "design": design}
+
     @app.exception_handler(RequestValidationError)
     async def request_validation_error(request, error):
         # Invalid NaN/Infinity input must still yield a valid JSON error response.

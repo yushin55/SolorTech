@@ -16,6 +16,7 @@ import {
   FileText,
   FileUp,
   GitCompareArrows,
+  MessageCircle,
   Search,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -57,6 +58,7 @@ import {
 import Validation from "./Validation";
 import SolarTech from "./SolarTech";
 import { GuidePanel } from "./Guide";
+import SupportChat from "./SupportChat";
 import type { GuideKey } from "./Guide";
 import type { AssetImportResult, AssetInputs } from "./SolarTech";
 import { ModelValidation, PlantRecords, WeatherValidation } from "./Records";
@@ -294,7 +296,7 @@ export default function App() {
     [designId, setDesignId] = useState(""),
     [page, setPage] = useState<Page>("review"),
     [step, setStep] = useState(1),
-    [guideOpen, setGuideOpen] = useState(false),
+    [panel, setPanel] = useState<"guide" | "chat" | null>(null),
     [registered, setRegistered] = useState<string[]>([]),
     [compareQuery, setCompareQuery] = useState(""),
     [draft, setDraft] = useState<Design | null>(null),
@@ -503,7 +505,10 @@ export default function App() {
     if (!draft) return;
     const { id, project_id, ...payload } = draft;
     void project_id;
-    await mutate(`/designs/${id}`, "PATCH", payload);
+    const saved = await mutate<Design>(`/designs/${id}`, "PATCH", payload);
+    setWorkspace(current => current?.project.id === saved.project_id
+      ? { ...current, designs: current.designs.map(item => item.id === saved.id ? saved : item) }
+      : current);
   }
   async function updateCandidate(data: Partial<Candidate>) {
     if (!candidate) return;
@@ -974,6 +979,8 @@ export default function App() {
     (r) => r.status === "running" || r.status === "pending",
   );
   const pageInfo = pages.find((p) => p.id === page)!;
+  const guideKey = (!workspace ? "start" : page === "review" ? `step${step}` : page) as GuideKey;
+  const guideTitle = !workspace ? "첫 프로젝트 만들기" : page === "review" ? WIZARD_STEPS[step - 1].title : pageInfo.title;
   const mapDesigns =
     dirty && draft
       ? workspace?.designs.map((d) => (d.id === draft.id ? draft : d)) || []
@@ -985,7 +992,7 @@ export default function App() {
     : null;
   const showRun = page === "report";
   return (
-    <div className={"app" + (guideOpen ? " guide-open" : "")}>
+    <div className={"app" + (panel ? " guide-open" : "")}>
       <aside className="sidebar">
         <a
           className="brand"
@@ -1076,16 +1083,22 @@ export default function App() {
               {lastRun ? date(lastRun.created_at) : "없음"}
             </span>
           )}
-          <button
-            className="btn outline guide-toggle"
-            aria-expanded={guideOpen}
-            aria-controls="guide-panel"
-            title="지금 화면에서 무엇을 하는지 설명합니다"
-            onClick={() => setGuideOpen((open) => !open)}
-          >
-            <CircleHelp size={17} aria-hidden="true" />
-            도우미
-          </button>
+          <div className="support-toggles">
+            <button
+              className="btn outline guide-toggle"
+              aria-expanded={panel === "guide"}
+              aria-controls="guide-panel"
+              title="지금 화면에서 무엇을 하는지 설명합니다"
+              onClick={() => setPanel(current => current === "guide" ? null : "guide")}
+            >
+              <CircleHelp size={17} aria-hidden="true" />
+              도우미
+            </button>
+            <button className="btn outline guide-toggle" aria-controls="support-chat" aria-expanded={panel === "chat"}
+              onClick={() => setPanel(current => current === "chat" ? null : "chat")}>
+              <MessageCircle size={17} aria-hidden="true" /> 챗봇
+            </button>
+          </div>
         </div>
         <header className="page-header">
           <div>
@@ -1422,17 +1435,37 @@ export default function App() {
           </>
         )}
       </main>
-      {guideOpen && (
+      {panel === "guide" && (
         <GuidePanel
-          guideKey={(!workspace ? "start" : page === "review" ? `step${step}` : page) as GuideKey}
+          guideKey={guideKey}
           where={
             !workspace ? "시작하기" : page === "review" ? `${pageInfo.label} · ${step}단계 / ${WIZARD_STEPS.length}` : pageInfo.label
           }
-          title={!workspace ? "첫 프로젝트 만들기" : page === "review" ? WIZARD_STEPS[step - 1].title : pageInfo.title}
-          onClose={() => setGuideOpen(false)}
+          title={guideTitle}
+          onClose={() => setPanel(null)}
           onOpenHelp={() => setModal({ kind: "help" })}
         />
       )}
+      <SupportChat open={panel === "chat"} screen={guideKey} title={guideTitle} onClose={() => setPanel(null)}
+        target={{
+          projectId: workspace?.project.id === projectId ? projectId : "", candidateId, designId,
+          loading: loading || (!!projectId && workspace?.project.id !== projectId),
+          beforeApply: async () => {
+            if (!dirty) return;
+            if (!window.confirm("현재 설계의 수정 내용을 저장한 뒤 파일 조건을 적용할까요?"))
+              throw new Error("파일 적용을 보류했습니다.");
+            await saveDesignStrict();
+          },
+          onApplied: (site, alternative) => {
+            setWorkspace(current => {
+              if (!current || current.project.id !== site.project_id) return current;
+              return { ...current, candidates: [...current.candidates.filter(c => c.id !== site.id), site],
+                designs: [...current.designs.filter(d => d.id !== alternative.id), alternative] };
+            });
+            setCandidateId(site.id); setDesignId(alternative.id); setActiveRun(null);
+            setHistoryId(""); setPage("review"); setStep(2);
+          },
+        }} />
       {modal && (
         <div
           className="modal-backdrop"
