@@ -189,7 +189,23 @@ def houses_near(site, radius_m):
     return found
 
 
-def setback_item(site, ordinance, site_type, project):
+def _is_rural(pnu):
+    """PNU 리 코드(9~10번째 자리)가 00이 아니면 읍·면(리) 지역."""
+    return bool(pnu) and len(pnu) >= 10 and pnu[8:10] != "00"
+
+
+def _adjust_tiers(ordinance, pnu, area, today=None):
+    """부록 A(35판) 세부 규칙: 충주 읍·면 100m/5호, 예산 2천㎡ 미만 100m/5호(2026. 12. 31. 시행)."""
+    today = today or datetime.now(ZoneInfo("Asia/Seoul")).date()
+    tiers, name = ordinance["tiers"], ordinance["name"]
+    if name == "충주시" and _is_rural(pnu):
+        return [(100, 5)], " · 읍·면 지역 100m 기준"
+    if name == "예산군" and area is not None and area < 2000 and today >= date(2026, 12, 31):
+        return [(100, 5)], " · 2천㎡ 미만 100m 기준"
+    return tiers, ""
+
+
+def setback_item(site, ordinance, site_type, project, pnu=None, area=None):
     basis = [law(RE_LAW, "제27조의3"), law(RE_DECREE, "제27조의3"),
              {"law": "재생에너지 발전설비 이격거리 산정방법 등에 관한 고시(제2026-235호)", "article": "제3조~제8조",
               "url": "https://www.law.go.kr/행정규칙/재생에너지발전설비이격거리산정방법등에관한고시"}]
@@ -201,6 +217,9 @@ def setback_item(site, ordinance, site_type, project):
                     "법령 상한은 부지 경계 200m 안 주택 5호입니다.", basis, manual=["해당 시·군 조례 이격 기준"])
     tiers = ordinance["tiers"]
     where = ordinance["name"]
+    if isinstance(tiers, list):
+        tiers, extra = _adjust_tiers(ordinance, pnu, area)
+        where += extra
     if tiers is None:
         return item(7, "이격거리", "PASS", f"{where} 조례에 태양광 주택 이격 조항이 없어 적용하지 않습니다.", basis,
                     conditions=["조례가 개정되면 최대 200m·5호 기준이 생길 수 있음"])
@@ -421,7 +440,7 @@ def _apply_land_use(items, land, floating):
     unmatched = [zone for zone in zones if zone["item"] is None and zone["result"] != "PASS"]
     escalate(2, landuse.for_item(land, 2) + unmatched, "토지이용계획상 보호지역·보전지역에 해당하지 않습니다.")
     # '직접 확인할 것'은 매칭되지 않은 이름이 있을 때만(26판). 정상이면 신청 서류 안내로.
-    unknown_names = [zone["name"] for zone in unmatched if zone.get("code") is None]
+    unknown_names = [zone["name"] for zone in unmatched if zone.get("code") is None and zone["result"] != "INFO"]
     if unknown_names:
         by_id[2]["needs_manual_check"] = [f"토지이용계획확인서로 행위제한 확인: {', '.join(unknown_names)}"]
     else:
@@ -537,7 +556,7 @@ def _soften_for_rooftop(items, area):
         row = by_id[number]
         if row["result"] in ("BLOCK", "CONSULT"):
             row["result"], row["label"] = "CHECK", LABELS["CHECK"]
-            row["reason"] = f"{ROOFTOP_NOTE} {row['reason']}".strip()
+            row["reason"] = " ".join(f"{ROOFTOP_NOTE} {row['reason']}".split())
     first = by_id[1]
     first["reason"] = (first["reason"].replace("지목에 따라 농지전용·산지일시사용 등 허가 경로가 갈립니다.",
                                                "지붕 설치는 지목 변경·전용 허가가 필요 없습니다.")
@@ -545,11 +564,13 @@ def _soften_for_rooftop(items, area):
     tenth = by_id[10]
     tenth.update(result="CHECK", label=LABELS["CHECK"],
                  reason="건축물 지붕 설치는 개발행위허가·농지·산지 전용 대상이 아닙니다. 건축법상 구조안전(하중) 확인과, "
-                        "높이·면적에 따라 공작물 축조신고가 필요한지 확인합니다.")
+                        "높이·면적에 따라 공작물 축조신고가 필요한지 확인합니다.",
+                 needs_manual_check=["건축물 구조안전 확인(하중)", "공작물 축조신고 대상 여부"])
     eia = by_id[11]
     if eia["result"] == "CHECK" and "사업면적" in eia["reason"]:
         eia.update(result="PASS", label=LABELS["PASS"],
-                   reason=f"지붕 설치는 토지 개발 면적이 없어 소규모 환경영향평가 대상이 아닙니다(필지 {area:,.0f} m²).")
+                   reason=f"지붕 설치는 토지 개발 면적이 없어 소규모 환경영향평가 대상이 아닙니다(필지 {area:,.0f} m²).",
+                   needs_manual_check=[])
 
 
 def review(target, site_type="floating", capacity_kw=None, project=None):
@@ -633,7 +654,8 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
         items.append(item(6, "하천구역·수면", "UNJUDGED", NO_LAND_USE + " 하천구역·구거가 포함되면 점용허가 또는 제척이 필요합니다.",
                           [law("하천법", "제33조"), law("소하천정비법", "제14조")]))
     # 7 이격거리
-    items.append(setback_item(site, ordinance, site_type, project))
+    first_parcel_pnu = next((p.get("pnu") for p in land.get("parcels", []) if p.get("pnu")), None)
+    items.append(setback_item(site, ordinance, site_type, project, first_parcel_pnu, area))
     # 8 경사도
     items.append(slope_item(site, ordinance, site_type))
     # 9 발전사업 허가 (34판: 실제 기관 이름; 필지 PNU가 오면 그것으로 시·도를 정한다)

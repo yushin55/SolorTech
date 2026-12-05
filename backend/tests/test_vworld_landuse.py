@@ -230,3 +230,16 @@ def test_rooftop_softens_land_restrictions():
     by_id = {row["id"]: row for row in items}
     assert by_id[2]["result"] == "CHECK" and "지붕" in by_id[2]["reason"]
     assert "지목 변경" in by_id[1]["reason"] and by_id[11]["result"] == "PASS"
+
+
+def test_ordinance_tier_adjustments():
+    from datetime import date
+    from app import siting_review as sr
+
+    chungju = {"name": "충주시", "tiers": [(200, 5)]}
+    assert sr._adjust_tiers(chungju, "4313025021100010000", 5000)[0] == [(100, 5)]  # 읍·면(리 코드 있음)
+    assert sr._adjust_tiers(chungju, "4313010100100010000", 5000)[0] == [(200, 5)]  # 동 지역
+    yesan = {"name": "예산군", "tiers": [(200, 10)]}
+    assert sr._adjust_tiers(yesan, None, 1500, date(2026, 12, 30))[0] == [(200, 10)]  # 시행 전
+    assert sr._adjust_tiers(yesan, None, 1500, date(2027, 1, 2))[0] == [(100, 5)]
+    assert sr._adjust_tiers(yesan, None, 5000, date(2027, 1, 2))[0] == [(200, 10)]
