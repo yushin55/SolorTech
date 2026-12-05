@@ -3446,10 +3446,14 @@ strong.negative {
 .pick-pin.selected span { outline: 3px solid var(--highlight); }
 
 /* ---------- 도우미 패널 (팀 레포에서 이식) ---------- */
-.guide-toggle {
+.support-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
   margin-left: auto;
 }
-.topbar-meta + .guide-toggle {
+.topbar-meta + .support-toggles {
   margin-left: 0;
 }
 .guide-toggle[aria-expanded="true"] {
@@ -3586,19 +3590,47 @@ strong.negative {
   .app.guide-open .topbar-meta {
     display: none;
   }
-  .app.guide-open .topbar-meta + .guide-toggle {
+  .app.guide-open .topbar-meta + .support-toggles {
     margin-left: auto;
   }
 }
 @media print {
   .guide-panel,
-  .guide-toggle {
+  .support-toggles {
     display: none !important;
   }
   .app.guide-open {
     padding-right: 0;
   }
 }
+
+.support-chat { height: 100dvh; }
+.support-chat[hidden] { display: none; }
+.chat-upload { padding: 8px 16px; border-top: 1px solid var(--line); max-height: 40dvh; overflow-y: auto; }
+.chat-import-fields { display: grid; gap: 7px; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.chat-import-fields .field { margin: 0; }
+.support-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
+.support-start { padding-top: 16px; }
+.support-icon { display: inline-flex; padding: 10px; color: var(--primary); background: var(--primary-weak); border-radius: 12px; }
+.support-start h3 { margin: 14px 0 4px; font-size: 18px; }
+.support-start p, .support-form small { color: var(--muted); }
+.support-prompts { display: grid; gap: 8px; margin-top: 20px; }
+.support-prompts button { padding: 10px 12px; text-align: left; color: var(--primary); border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.support-prompts button:hover { background: var(--primary-weak); }
+.support-turn { display: grid; gap: 12px; margin-bottom: 20px; font-size: 14px; }
+.support-turn p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.support-question { justify-self: end; max-width: 90%; padding: 9px 12px; border-radius: 12px 12px 3px 12px; background: var(--primary-weak); color: var(--primary-hover); }
+.support-turn small { display: block; font-size: 12px; }
+.support-answer small { margin-bottom: 4px; font-weight: 700; color: var(--muted); }
+.support-form { display: grid; gap: 8px; padding: 14px 16px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.support-form textarea { width: 100%; resize: none; }
+.support-actions, .support-file { display: flex; align-items: center; gap: 6px; }
+.support-actions { justify-content: flex-end; }
+.support-form small { font-size: 11px; }
+.support-file { font-size: 13px; color: var(--primary); }
+.support-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.support-file button { display: inline-flex; padding: 4px; border: 0; background: transparent; }
+.support-error { margin: 0; color: var(--danger); font-size: 13px; }
 
 /* Map workspace: controls, analysis summary, and a full-height map. */
 .app.climate-layout { grid-template-columns: 72px minmax(0, 1fr); height: 100dvh; overflow: hidden; }

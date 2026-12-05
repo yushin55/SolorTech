@@ -17,6 +17,8 @@ services:
       KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY:-}
       WATER_PROVIDER: ${WATER_PROVIDER:-overpass}
       GG_CLIMATE_API_KEY: ${GG_CLIMATE_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
     volumes:
       - solar-data:/app/data
     depends_on:
