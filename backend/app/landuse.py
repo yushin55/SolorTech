@@ -92,7 +92,7 @@ def judge_row(row):
     contact = str(row.get("cnflcAt") or "").strip()
     relation = {"1": "포함", "2": "저촉", "3": "접함"}.get(contact, row.get("cnflcAtNm") or "")
     if rule is None:
-        grade, code, note, pdf_item = "CHECK", None, "매칭표에 없는 이름 — 토지이용계획확인서로 행위제한 확인", None
+        grade, code, note, pdf_item = "CHECK", None, "판정 목록에 없는 지역·지구 이름 — 토지이용계획확인서로 행위제한 확인", None
         if any(word in name for word in MILITARY):
             note, pdf_item = "군사 관련 구역 — 관할 부대 협의 필요 여부 확인(PDF 항목 3)", "3"
     else:
@@ -107,11 +107,30 @@ def judge_row(row):
             return None  # 영농여건불리농지 '접함'은 숨김(35판)
     calc = grade == "계산용"
     effective = "PASS" if calc else grade
+    shown = display_note(note)
     if contact == "3" and not calc:
         effective, note = "INFO", f"경계에 접함 (포함·저촉이면 {grade})" + (f" · {note}" if note else "")
+        shown = f"경계에 접함 (포함·저촉이면 {grade})" + (f" · {shown}" if shown else "")
     return {"name": name, "relation": relation, "grade": grade, "result": effective, "code": code,
-            "note": note, "pdf_item": pdf_item, "item": ITEM_OF.get((pdf_item or "").split(",")[0].strip()),
+            "note": note, "display_note": shown, "pdf_item": pdf_item, "item": ITEM_OF.get((pdf_item or "").split(",")[0].strip()),
             "pnu": row.get("pnu"), "updated": row.get("lastUpdtDt")}
+
+
+_USER_TEXT = re.compile(r'사용자 화면[^"“]*["“]([^"”]+)["”]')
+_DEV_MEMO = re.compile(r"K\d{2,3}|키워드|매칭|우선|계산용|숨김|시나리오표|묶어 부르는|같음|같게 처리|문구 사용")
+
+
+def display_note(note):
+    """매칭표 메모 중 화면에 보여도 되는 문장(매칭표 머리글: '개발자 메모 — 화면에 그대로 내보내지 말 것').
+
+    '사용자 화면 문구: "…"'가 있으면 그 문장만, 매칭 규칙·코드 설명뿐인 메모는 숨기고, 나머지(허가 조건 요지)는 그대로.
+    """
+    if not note:
+        return ""
+    found = _USER_TEXT.search(note)
+    if found:
+        return found.group(1).strip()
+    return "" if _DEV_MEMO.search(note) else note.strip()
 
 
 def judge(rows):

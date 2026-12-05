@@ -8,7 +8,7 @@ type Item = {
   id: number; name: string; result: Grade; label: string; reason: string; legal_basis: Basis[];
   conditions_to_pass: string[]; needs_manual_check: string[]; submit_to: string | null; data_sources: string[];
 };
-type Zone = { name: string; relation: string; grade: string; result: Grade; code: string | null; note: string | null; pnus: string[] };
+type Zone = { name: string; relation: string; grade: string; result: Grade; code: string | null; note: string | null; display_note?: string; pnus: string[] };
 type LandUse = {
   status: "ok" | "error" | "unconfigured"; error?: string; zones: Zone[]; overall?: Grade; source?: string; rules?: string;
   parcels?: { pnu: string; jibun: string | null; category: string | null }[]; parcel_count?: number;
@@ -54,7 +54,7 @@ function LandUsePanel({ land }: { land?: LandUse }) {
         {land.zones.map((z) => <tr key={z.name} className={`grade-${z.result}`}>
           <td>{z.name}</td><td>{z.relation}</td>
           <td><span className="grade-chip">{z.grade === "계산용" ? "계산용" : z.result}</span></td>
-          <td>{z.code ? `${z.code} · ` : ""}{z.note}</td>
+          <td>{z.code ? `${z.code} · ` : ""}{z.display_note ?? z.note}</td>
         </tr>)}
       </tbody></table>}
     <p className="rank-note">자료: {land.source} · 판정 기준: {land.rules}</p>

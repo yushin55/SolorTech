@@ -294,3 +294,11 @@ def test_floating_shore_zones_become_check():
     items = [{"id": 10, "result": "BLOCK", "label": "", "reason": "토지이용계획: 보전산지(저촉·BLOCK).", "needs_manual_check": []}]
     sr._soften_shore_for_floating(items)
     assert items[0]["result"] == "CHECK" and "육상 시설" in items[0]["reason"]
+
+
+def test_display_note_hides_developer_memo():
+    from app import landuse
+
+    assert landuse.display_note('보전산지. 사용자 화면에는 "가능해지는 조건 없음"') == "가능해지는 조건 없음"
+    assert landuse.display_note("K11과 같음(소하천 점용허가). 이 키워드가 K10보다 길어서 우선 매칭됨") == ""
+    assert landuse.display_note("소하천 점용허가") == "소하천 점용허가"

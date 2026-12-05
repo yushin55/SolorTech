@@ -415,7 +415,7 @@ def _apply_land_use(items, land, floating):
             worst = max((zone["result"] for zone in rows), key=RANK.get)
             row["result"] = _stricter(row["result"], worst)
             row["reason"] = f"{row['reason']} 토지이용계획: {describe(rows)}.".strip()
-            notes = [f"{zone['name']}: {zone['note']}" for zone in rows if zone.get("note")]
+            notes = [f"{zone['name']}: {zone['display_note']}" for zone in rows if zone.get("display_note")]
             row["conditions_to_pass"] = list(dict.fromkeys(row["conditions_to_pass"] + notes))
         elif none_text and row["result"] in ("CHECK", "UNJUDGED", "PASS"):
             # 전국 자료(VWorld)로 판정했으면 지역 자료 문장(경기 레이어)은 빼서 혼동을 막는다(26판 0-1-1).
