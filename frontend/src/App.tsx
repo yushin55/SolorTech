@@ -855,6 +855,8 @@ export default function App() {
         ...(m.vmp_v != null && { vmp_v: m.vmp_v, voc_v: m.voc_v, voltage_temp_coeff_pct: m.voltage_temp_coeff_pct, gamma_pdc: m.gamma_pdc }),
       });
     if (siteType !== "floating") Object.assign(costs, { float_per_kw: 0, mooring_per_kw: 0 });
+    // 지붕형은 부지 토목공사가 없다(기본 7천만 원이 그대로 들어가면 소규모 지붕 사업성이 크게 왜곡됨).
+    if (siteType === "building") Object.assign(costs, { civil: 0 });
     Object.assign(equipment, { capacity_mode: "capacity", target_capacity_kw: targetKw });
     return { ...catalog!.defaults, equipment, costs };
   }
@@ -1633,7 +1635,7 @@ function Comparison({
     : ([
         grade,
         [
-          "후보 수면 면적",
+          "후보지 면적 (수면·부지)",
           "ha",
           (r: Run) =>
             r.result!.layout ? num(r.result!.layout.area_m2 / 10000, 2) : "경계 없음",
@@ -1659,7 +1661,7 @@ function Comparison({
           (r: Run) =>
             energyBand(r.result!)
               ? `${basisLabel(r.result!)} (${energyBand(r.result!)!.low} ${num(energyBand(r.result!)!.p10 / 1000, 0)} MWh)`
-              : "물리 모델 단독",
+              : basisLabel(r.result!),
         ],
         [
           "용량당 발전량",
@@ -1705,7 +1707,16 @@ function Comparison({
             ] as const,
         ),
         ["기상자료", "", (r: Run) => r.result!.provenance.weather_source],
-        ["미확인 조건", "", () => "인허가·계통·구조·수심"],
+        [
+          "미확인 조건",
+          "",
+          (r: Run) =>
+            r.result!.steps.site.site_type === "floating"
+              ? "인허가·계통·구조·수심"
+              : r.result!.steps.site.site_type === "building"
+                ? "인허가·계통·지붕 하중"
+                : "인허가·계통·지반·경사",
+        ],
       ] as const);
   return (
     <div

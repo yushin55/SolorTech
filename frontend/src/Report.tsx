@@ -84,7 +84,11 @@ export default function ReportBody({ run, appendix }: { run: Run; appendix: Reac
       <Section n={3} title="월별 발전량">
         <MonthlyEnergyChart result={result} />
         <p className="hint">
-          막대는 {band ? `${basisLabel(result)} 발전량과 검증 오차 범위` : "물리 모델 발전량"}, 선은 보정 전 물리 모델입니다(단위 MWh).
+          {band
+            ? `막대는 ${basisLabel(result)} 발전량과 검증 오차 범위, 선은 보정 전 물리 모델입니다(단위 MWh).`
+            : result.energy_basis === "physics"
+              ? "막대는 물리 모델 발전량입니다(단위 MWh)."
+              : `막대는 ${basisLabel(result)} 발전량입니다(단위 MWh). 과거 관측 기간이 적어 오차 범위는 계산하지 않았습니다.`}
         </p>
       </Section>
 

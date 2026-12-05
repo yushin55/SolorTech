@@ -41,7 +41,8 @@ export default function Regulations({ map, target, hiddenPanel = false, showLaye
     if (!target || !catalog?.configured) return;
     const controller = new AbortController();
     setError("");
-    const { siteType: _siteType, ...checked } = target;
+    // 경기 규제 레이어 확인은 이름·좌표·경계만 받는다(그 밖의 키는 서버가 422로 거절).
+    const { siteType: _siteType, capacityKw: _capacityKw, ...checked } = target;
     void api<Check>("/regulations/check", {
       method: "POST", body: JSON.stringify(checked), signal: controller.signal,
     }).then((result) => { if (!controller.signal.aborted) setCheck(result); })

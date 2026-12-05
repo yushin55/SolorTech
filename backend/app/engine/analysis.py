@@ -142,7 +142,7 @@ def _costs(equipment, costs, dc_kw, inverter, distance, floating):
         items.append(("structure", "구조물(지상·건축물·침전지)", dc_kw * structure, "DC kW × 단가", "사용자 견적 가정"))
     items += [
         ("electrical", "전기공사·기타 자재", dc_kw * number(costs, "electrical_per_kw", minimum=0), "DC kW × 단가", "사용자 견적 가정"),
-        ("cable", "수중·연계 케이블", distance * number(costs, "cable_per_m", minimum=0), f"{distance:,.0f} m × 단가", "한전 접속점 연계거리 (부록 2.5)"),
+        ("cable", "수중·연계 케이블" if floating else "연계 케이블", distance * number(costs, "cable_per_m", minimum=0), f"{distance:,.0f} m × 단가", "한전 접속점 연계거리 (부록 2.5)"),
         ("civil", "토목공사", number(costs, "civil", minimum=0), "총액", "사용자 견적 가정"),
         ("design", "설계·인허가", number(costs, "design_permitting", minimum=0), "총액", "사용자 견적 가정"),
         ("grid", "계통연계(한전 공사비)", number(costs, "grid_connection", minimum=0), "총액", "사용자 견적 가정"),
@@ -208,6 +208,10 @@ def run_analysis(snapshot):
     inverter = guideline.inverter_design(dc_kw, equipment.get("inverter_configuration", "auto"),
                                          equipment.get("inverter_model"), strings["parallel"])
     equipment["ac_capacity_kw"] = inverter["ac_capacity_kw"]
+    if inverter["ac_capacity_kw"] and dc_kw / inverter["ac_capacity_kw"] < .5:
+        warnings.append(f"인버터 용량(AC {inverter['ac_capacity_kw']:,.0f} kW)이 모듈 용량(DC {dc_kw:,.1f} kW)보다 매우 큽니다. "
+                        "가이드라인 표 3-12의 최소 단위(100 kW) 때문이며, 소규모 설비는 실제 견적의 인버터 단가로 "
+                        "공사비를 바꿔 넣어야 사업성이 왜곡되지 않습니다.")
     _apply_quotes(equipment, costs, inverter)
     purpose = equipment.get("purpose", "sale")
     grid = guideline.grid_connection(dc_kw, purpose)

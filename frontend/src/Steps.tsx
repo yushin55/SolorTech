@@ -127,8 +127,10 @@ export function Verdict({ result }: { result: Result }) {
               {" "}({basisLabel(result)} · <Term name={band.name} />{" "}
               {num(band.p10 / 1000, 0)}~{num(band.p90 / 1000, 0)} MWh, {band.source} 기준).
             </>
-          ) : (
+          ) : result.energy_basis === "physics" ? (
             " (물리 모델 단독, 실적 보정 전)."
+          ) : (
+            ` (${basisLabel(result)} · 범위는 자료가 부족해 계산하지 않음).`
           )}
         </li>
         {margin != null && (
@@ -521,7 +523,7 @@ export function ReviewSteps({
         {team && result.energy_basis === "team" && <TeamModelCard result={result} />}
         <p className="hint">
           {v8
-            ? `오차 막대는 ${v8.range_label}(보수적 P90 ~ 낙관적 P10)입니다. 막대 아래 월 표시는 예측하는 달입니다.${team ? " 점선은 팀 실측 보정식 v1(ERA5 30년)" : ""}${cal ? `${team ? "," : " 점선은"} K-water 운영실적 보정 모델로 계산한 참고값입니다.` : team ? "로 계산한 참고값입니다." : ""}`
+            ? `${v8.annual_conservative_kwh == null ? "과거 관측 기간이 적어 오차 범위는 표시하지 않습니다." : `오차 막대는 ${v8.range_label}(보수적 P90 ~ 낙관적 P10)입니다.`} 막대 아래 월 표시는 예측하는 달입니다.${team ? " 점선은 팀 실측 보정식 v1(ERA5 30년)" : ""}${cal ? `${team ? "," : " 점선은"} K-water 운영실적 보정 모델로 계산한 참고값입니다.` : team ? "로 계산한 참고값입니다." : ""}`
             : result.energy_basis === "team" && team
             ? `오차 막대는 ${team.band_basis}입니다.${cal ? ` 점선은 K-water 운영실적 보정 모델(${cal.model_label})로 계산한 참고값입니다.` : ""}`
             : cal && result.energy_basis === "calibrated"

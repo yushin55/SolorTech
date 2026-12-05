@@ -286,3 +286,11 @@ def test_ecology_falls_back_to_relay(monkeypatch):
     monkeypatch.setattr(ecology.httpx, "get", fake_get)
     assert ecology.grades(box(127.6, 36.62, 127.601, 36.621))["grade"] == 2
     assert len(calls) == 2 and ecology.status()["detail"] == "정상(중계)"
+
+
+def test_floating_shore_zones_become_check():
+    from app import siting_review as sr
+
+    items = [{"id": 10, "result": "BLOCK", "label": "", "reason": "토지이용계획: 보전산지(저촉·BLOCK).", "needs_manual_check": []}]
+    sr._soften_shore_for_floating(items)
+    assert items[0]["result"] == "CHECK" and "육상 시설" in items[0]["reason"]

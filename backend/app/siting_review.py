@@ -582,6 +582,16 @@ def _soften_for_rooftop(items, area):
                    needs_manual_check=[])
 
 
+def _soften_shore_for_floating(items):
+    """수상: 경계가 물가 필지(산지·농지)에 걸쳐 나온 육상 행위제한은 '불가'가 아니라 육상 시설 확인 대상."""
+    row = next(row for row in items if row["id"] == 10)
+    if row["result"] in ("BLOCK", "COND", "CONSULT"):
+        row["result"], row["label"] = "CHECK", LABELS["CHECK"]
+        row["reason"] += (" 수상 경계가 물가 필지와 겹쳐 나온 육상 구역입니다. 패널은 수면에 두고, 계류·전기실·진입로 등 "
+                          "육상 시설이 이 필지에 들어가면 해당 허가(산지일시사용·농지 전용 등)가 필요합니다.")
+        row["needs_manual_check"] = list(dict.fromkeys(row.get("needs_manual_check", []) + ["육상 시설(계류·전기실) 위치"]))
+
+
 def review(target, site_type="floating", capacity_kw=None, project=None):
     project = project or {}
     geometry = target.get("geometry")
@@ -708,6 +718,8 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
         _apply_ecology_and_landslide(items, site, land, ordinance)
     if site_type == "building":
         _soften_for_rooftop(items, area)
+    if floating:
+        _soften_shore_for_floating(items)
 
     decisive = [row for row in items if row["result"] not in ("INFO", "UNJUDGED")]
     overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"
