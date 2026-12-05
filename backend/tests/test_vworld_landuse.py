@@ -243,3 +243,18 @@ def test_ordinance_tier_adjustments():
     assert sr._adjust_tiers(yesan, None, 1500, date(2026, 12, 30))[0] == [(200, 10)]  # 시행 전
     assert sr._adjust_tiers(yesan, None, 1500, date(2027, 1, 2))[0] == [(100, 5)]
     assert sr._adjust_tiers(yesan, None, 5000, date(2027, 1, 2))[0] == [(200, 10)]
+
+
+def test_ecology_grade1_block_by_ordinance(monkeypatch):
+    from app import ecology, siting_review as sr
+
+    monkeypatch.setattr(ecology, "grades", lambda site: {"grade": 1, "vegetation": [], "stand_age": [], "features": 1})
+    def rows():
+        return [{"id": n, "result": "PASS", "label": "", "reason": "", "needs_manual_check": [], "data_sources": []}
+                for n in (8, 11)]
+    items = rows()
+    sr._apply_ecology_and_landslide(items, None, {"parcels": []}, {"name": "하남시"})
+    assert items[1]["result"] == "BLOCK"
+    items = rows()
+    sr._apply_ecology_and_landslide(items, None, {"parcels": []}, {"name": "청주시"})
+    assert items[1]["result"] == "CHECK"

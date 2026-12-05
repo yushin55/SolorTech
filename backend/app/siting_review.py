@@ -510,7 +510,11 @@ def _apply_land_use(items, land, floating):
         row["label"] = LABELS[row["result"]]
 
 
-def _apply_ecology_and_landslide(items, site, land):
+# 10-A 공통 기준: 조례에 생태자연도 1등급 보전(개발행위 불가)이 있는 곳(35판, 홍성은 2·3등급만 허용).
+ECOLOGY_GRADE1_BLOCK = {"서울특별시", "하남시", "경주시", "청도군", "칠곡군", "양양군", "홍성군"}
+
+
+def _apply_ecology_and_landslide(items, site, land, ordinance=None):
     """생태자연도(부록 E ④, 항목 11)와 산지 산사태 위험(부록 E ⑤ WMS만일 때 규칙, 항목 8)."""
     by_id = {row["id"]: row for row in items}
     eia = by_id[11]
@@ -528,7 +532,12 @@ def _apply_ecology_and_landslide(items, site, land):
                 2: "생태자연도 2등급 권역과 겹칩니다. 환경영향평가 대상이면 식생 등급에 따라 회피 또는 신중 검토 대상입니다."}[eco["grade"]]
         if eco["vegetation"]:
             text += f" 식생 평가 등급: {', '.join(eco['vegetation'])}."
-        eia["result"] = _stricter(eia["result"], "CHECK")
+        place = (ordinance or {}).get("name")
+        if eco["grade"] == 1 and place in ECOLOGY_GRADE1_BLOCK:
+            eia["result"] = _stricter(eia["result"], "BLOCK")
+            text += f" {place} 조례가 생태자연도 1등급 지역을 보전하도록 정해 설치할 수 없습니다."
+        else:
+            eia["result"] = _stricter(eia["result"], "CHECK")
         eia["reason"] += " " + text
         eia["data_sources"] = list(dict.fromkeys(eia["data_sources"] + [ecology.SOURCE]))
     else:
@@ -696,7 +705,7 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     if land["status"] == "ok":
         _apply_land_use(items, land, floating)
     if not floating:
-        _apply_ecology_and_landslide(items, site, land)
+        _apply_ecology_and_landslide(items, site, land, ordinance)
     if site_type == "building":
         _soften_for_rooftop(items, area)
 
