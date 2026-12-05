@@ -302,3 +302,10 @@ def test_display_note_hides_developer_memo():
     assert landuse.display_note('보전산지. 사용자 화면에는 "가능해지는 조건 없음"') == "가능해지는 조건 없음"
     assert landuse.display_note("K11과 같음(소하천 점용허가). 이 키워드가 K10보다 길어서 우선 매칭됨") == ""
     assert landuse.display_note("소하천 점용허가") == "소하천 점용허가"
+
+
+def test_display_note_hides_calculation_memo():
+    from app import landuse
+
+    assert landuse.display_note("계획관리지역 나지·3만㎡ 미만은 소규모 환경영향평가 면제 판정에 사용") == ""
+    assert landuse.display_note("판정 없음(PASS). 개발행위 규모 한도·환경영향평가 면적 계산에 사용") == ""

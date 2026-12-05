@@ -117,7 +117,7 @@ def judge_row(row):
 
 
 _USER_TEXT = re.compile(r'사용자 화면[^"“]*["“]([^"”]+)["”]')
-_DEV_MEMO = re.compile(r"K\d{2,3}|키워드|매칭|우선|계산용|숨김|시나리오표|묶어 부르는|같음|같게 처리|문구 사용")
+_DEV_MEMO = re.compile(r"K\d{2,3}|키워드|매칭|우선|계산용|숨김|시나리오표|묶어 부르는|같음|같게 처리|문구 사용|판정에 사용|계산에 사용|에만 사용|함께 표시|개발자")
 
 
 def display_note(note):
