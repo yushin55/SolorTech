@@ -52,7 +52,7 @@ GUIDE = {
     "removed": ("운영실적 설비정보 발전실적 기상관측검증 보정모델 실적csv대조 csv대조 zip 압축",
                 "운영실적·설비정보·발전실적·기상 관측 검증·보정 모델 검증·실적 CSV 대조 화면은 데모 버전에서 정리되어 지금은 없습니다. "
                 "기존 K-water 발전소 실적은 1단계 지도의 ‘태양광 발전현황’과 ‘기존 발전소’ 표시에서 볼 수 있고, 발전량 예측의 근거는 3단계에서 확인할 수 있습니다."),
-    "start": ("시작 처음 프로젝트 사용법 사용방법 순서 어떻게 쓰 사이트 서비스 전체 기능",
+    "start": ("시작 처음 프로젝트 사용법 사용방법 순서 어떻게쓰 어떻게사용 사이트사용 전체기능",
               "상단 ‘프로젝트 관리’에서 ‘새 프로젝트’를 만들거나 ‘프로젝트’ 목록에서 기존 프로젝트를 여세요. ‘사업성 검토’에서 ① 후보지 선택 → ② 설계 조건 → ③ 발전량 예측 → ④ 공사비 → ⑤ 예상 수익 → ⑥ 사업성 결과 순서로 진행합니다."),
     "step1": ("후보지 지도 경계 꼭짓점 주소 위치 규제 잠재량 발전현황 지붕 입지 판정 허가 미판정 생태자연도 이격",
               "1단계에서 지도 경계나 시설 핀을 고르거나 ‘경계 그리기’로 부지를 그린 뒤 ‘다음’을 누르세요. 찍은 꼭짓점은 끌어서 옮길 수 있습니다. 건축물(지붕)·지상·수상 유형을 확인합니다. "
@@ -66,7 +66,7 @@ GUIDE = {
               "4단계 ‘공사비’에서 ‘공사비 단가 입력’을 열고 설비·구조물·전기·토목 등 항목을 확인하세요. ‘견적 가정’은 확보한 견적으로 수정한 뒤 ‘저장하고 다시 분석’을 누르세요. 부유체·계류 비용은 수상 유형에만, 토목비는 지붕형에서 기본 0원입니다."),
     "step5": ("매출 판매 수익 할인율 융자 재무 pf",
               "5단계 ‘예상 수익’에서 판매 방식과 단가, 사업기간·할인율·PF 융자 조건을 정하고 ‘저장하고 다시 분석’을 누르세요. 월별·연간 매출과 판매단가 시나리오를 비교할 수 있습니다."),
-    "step6": ("b/c npv irr dscr 사업성결과 회수 필요판매단가",
+    "step6": ("b/c bc npv irr dscr 사업성결과 회수 필요판매단가 사업성",
               "6단계에서 B/C(현재가치 편익÷비용), NPV(순현재가치), IRR(내부수익률)을 확인하세요. 필요 판매단가는 B/C가 1이 되는 단가입니다. PF를 설정했다면 자금 조달 카드에서 자기자본 IRR·최소 DSCR·상환 일정을 확인하세요. 가정값과 출처를 점검한 뒤 ‘결과 저장 · 비교에 등록’을 누르세요."),
     "compare": ("비교 등록 나란히 목록에서",
                 "비교할 대안마다 6단계 ‘결과 저장 · 비교에 등록’을 누르세요. 왼쪽 ‘후보지 비교’에서 결과를 체크하면 발전량·B/C·필요 판매단가를 함께 볼 수 있습니다. ‘열기’로 결과에 돌아가고, ‘목록에서 빼기’로 비교 목록을 정리합니다."),
@@ -121,6 +121,7 @@ def chat_settings():
 # The hosted workbench has no login. Bound billable calls per worker while
 # keeping the built-in guide available to every visitor.
 _recent_calls: deque[float] = deque()
+_last = {"ok": None, "detail": "아직 호출 안 함"}
 
 
 def has_capacity():
@@ -131,6 +132,13 @@ def has_capacity():
         return False
     _recent_calls.append(now)
     return True
+
+
+@router.get("/api/support/status")
+def status():
+    """Gemini 연결 진단(키 값은 담지 않음)."""
+    key, model = chat_settings()
+    return {"configured": bool(key), "model": model, **_last}
 
 
 @router.post("/api/support/chat")
@@ -149,12 +157,23 @@ async def chat(request: ChatRequest):
                     json={"systemInstruction": {"parts": [{"text": INSTRUCTIONS}]}, "contents": contents,
                           "generationConfig": {"maxOutputTokens": 1800}},
                 )
+                if response.status_code != 200:
+                    message = ""
+                    try:
+                        message = response.json().get("error", {}).get("message", "")[:160]
+                    except ValueError:
+                        pass
+                    _last.update(ok=False, detail=f"HTTP {response.status_code} {message}".strip())
                 response.raise_for_status()
                 candidate = response.json()["candidates"][0]
                 answer = "\n".join(part["text"] for part in candidate["content"]["parts"]
                                    if part.get("text") and not part.get("thought")).strip()
                 if candidate.get("finishReason") == "STOP" and answer:
+                    _last.update(ok=True, detail=f"정상 ({model})")
                     return {"answer": answer, "source": "gemini"}
+                _last.update(ok=False, detail=f"응답 종료 사유 {candidate.get('finishReason')}")
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as error:
+            if _last.get("ok") is not False or "HTTP" not in str(_last.get("detail")):
+                _last.update(ok=False, detail=f"연결 실패: {type(error).__name__}")
             logger.warning("Support chat used built-in guide (%s)", type(error).__name__)
     return {"answer": guide_answer(request), "source": "guide"}
