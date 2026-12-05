@@ -259,3 +259,30 @@ def test_ecology_grade1_block_by_ordinance(monkeypatch):
     items = rows()
     sr._apply_ecology_and_landslide(items, None, {"parcels": []}, {"name": "청주시"})
     assert items[1]["result"] == "CHECK"
+
+
+def test_ecology_falls_back_to_relay(monkeypatch):
+    import httpx
+    from shapely.geometry import box
+    from app import ecology
+
+    monkeypatch.setenv("ECOLOGY_API_KEY", "k")
+    monkeypatch.setenv("VWORLD_RELAY_URL", "https://relay.example/api/vworld-relay")
+    monkeypatch.setenv("VWORLD_RELAY_SECRET", "s")
+    ecology._cache.clear()
+    calls = []
+
+    class Response:
+        status_code = 200
+        text = "<x:eczm_grad>2</x:eczm_grad>"
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        if "relay" not in url:
+            raise httpx.ConnectTimeout("blocked")
+        assert kwargs["params"]["path"].startswith("/B553084/")
+        return Response()
+
+    monkeypatch.setattr(ecology.httpx, "get", fake_get)
+    assert ecology.grades(box(127.6, 36.62, 127.601, 36.621))["grade"] == 2
+    assert len(calls) == 2 and ecology.status()["detail"] == "정상(중계)"

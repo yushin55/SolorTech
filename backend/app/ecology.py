@@ -20,10 +20,18 @@ logger = logging.getLogger(__name__)
 URL = "https://apis.data.go.kr/B553084/ecoapi/EcologyzmpService/wfs/getEcologyzmpWFS"
 SOURCE = "국립생태원 생태자연도 WFS (공공데이터포털)"
 TIMEOUT = 12
+CONNECT_TIMEOUT = 4
 ATTEMPTS = 2
 _cache = {}
 _last = {"ok": None, "detail": "아직 호출 안 함"}
 _to_5186 = Transformer.from_crs("EPSG:4326", "EPSG:5186", always_xy=True).transform
+
+
+def _relay():
+    """VWorld와 같은 서울 중계(frontend/api/vworld-relay.js) — (url, secret) 또는 None."""
+    url = os.getenv("VWORLD_RELAY_URL", "").strip()
+    secret = os.getenv("VWORLD_RELAY_SECRET", "").strip()
+    return (url, secret) if url and secret else None
 
 
 def configured():
@@ -48,10 +56,15 @@ def grades(site):
         return _cache[cache_key]
     text = None
     for attempt in range(ATTEMPTS):  # 공공데이터포털 게이트웨이가 가끔 끊겨 한 번 더 시도
+        relay = _relay() if attempt else None  # 첫 시도는 직접, 실패하면 서울 중계(Vercel)로
         try:
-            response = httpx.get(URL, params=params, timeout=TIMEOUT)
+            if relay:
+                response = httpx.get(relay[0], params={"path": URL.removeprefix("https://apis.data.go.kr"), **params},
+                                     headers={"x-relay-secret": relay[1]}, timeout=TIMEOUT)
+            else:
+                response = httpx.get(URL, params=params, timeout=httpx.Timeout(TIMEOUT, connect=CONNECT_TIMEOUT))
         except httpx.HTTPError as error:
-            _last.update(ok=False, detail=f"연결 실패: {type(error).__name__}")
+            _last.update(ok=False, detail=f"연결 실패({'중계' if relay else '직접'}): {type(error).__name__}")
             logger.warning("ecology WFS failed (try %d): %s", attempt + 1, error)
             continue
         body = response.text
@@ -64,10 +77,11 @@ def grades(site):
                 break
             continue
         text = body
+        via = "중계" if relay else "직접"
         break
     if text is None:
         return None
-    _last.update(ok=True, detail="정상")
+    _last.update(ok=True, detail=f"정상({via})")
     levels = [int(value) for value in _values(text, "eczm_grad") if value.isdigit()]
     result = {"grade": min(levels) if levels else None,  # 1등급이 가장 엄격
               "vegetation": sorted(set(_values(text, "vtn_evl_grad")) - {""}),
