@@ -19,7 +19,10 @@ from shapely.ops import transform
 logger = logging.getLogger(__name__)
 URL = "https://apis.data.go.kr/B553084/ecoapi/EcologyzmpService/wfs/getEcologyzmpWFS"
 SOURCE = "국립생태원 생태자연도 WFS (공공데이터포털)"
-TIMEOUT = 10
+TIMEOUT = 12
+ATTEMPTS = 2
+_cache = {}
+_last = {"ok": None, "detail": "아직 호출 안 함"}
 _to_5186 = Transformer.from_crs("EPSG:4326", "EPSG:5186", always_xy=True).transform
 
 
@@ -40,18 +43,42 @@ def grades(site):
     xmin, ymin, xmax, ymax = transform(_to_5186, site).bounds
     params = {"ServiceKey": key, "typeName": "tbl_opn_eczm", "bbox": f"{xmin:.1f},{ymin:.1f},{xmax:.1f},{ymax:.1f}",
               "maxFeatures": 500}
-    try:
-        response = httpx.get(URL, params=params, timeout=TIMEOUT)
-        response.raise_for_status()
-    except httpx.HTTPError as error:
-        logger.warning("ecology WFS failed: %s", error)
+    cache_key = params["bbox"]
+    if cache_key in _cache:
+        return _cache[cache_key]
+    text = None
+    for attempt in range(ATTEMPTS):  # 공공데이터포털 게이트웨이가 가끔 끊겨 한 번 더 시도
+        try:
+            response = httpx.get(URL, params=params, timeout=TIMEOUT)
+        except httpx.HTTPError as error:
+            _last.update(ok=False, detail=f"연결 실패: {type(error).__name__}")
+            logger.warning("ecology WFS failed (try %d): %s", attempt + 1, error)
+            continue
+        body = response.text
+        if response.status_code != 200 or ("ERROR" in body.upper() and "eczm" not in body):
+            # 키·트래픽 오류 메시지는 키 값이 들어 있지 않은 짧은 문장이라 그대로 남긴다.
+            reason = re.search(r"<(?:\w+:)?(?:returnAuthMsg|errMsg|resultMsg)>([^<]+)<", body)
+            _last.update(ok=False, detail=f"HTTP {response.status_code} {reason.group(1) if reason else body[:120]}")
+            logger.warning("ecology WFS error (try %d): %s", attempt + 1, _last["detail"])
+            if response.status_code < 500:
+                break
+            continue
+        text = body
+        break
+    if text is None:
         return None
-    text = response.text
-    if "SERVICE_KEY" in text.upper() and "ERROR" in text.upper():
-        logger.warning("ecology WFS key error: %s", text[:200])
-        return None
+    _last.update(ok=True, detail="정상")
     levels = [int(value) for value in _values(text, "eczm_grad") if value.isdigit()]
-    return {"grade": min(levels) if levels else None,  # 1등급이 가장 엄격
-            "vegetation": sorted(set(_values(text, "vtn_evl_grad")) - {""}),
-            "stand_age": sorted(set(_values(text, "frph_agcl_code")) - {""}),
-            "features": len(levels)}
+    result = {"grade": min(levels) if levels else None,  # 1등급이 가장 엄격
+              "vegetation": sorted(set(_values(text, "vtn_evl_grad")) - {""}),
+              "stand_age": sorted(set(_values(text, "frph_agcl_code")) - {""}),
+              "features": len(levels)}
+    if len(_cache) > 500:
+        _cache.clear()
+    _cache[cache_key] = result
+    return result
+
+
+def status():
+    """마지막 호출 결과(키 값은 담지 않음) — /api/ecology/status 진단용."""
+    return {"configured": configured(), **_last}

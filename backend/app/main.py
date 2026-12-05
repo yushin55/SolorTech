@@ -647,6 +647,12 @@ def create_app(repository=None, seed=None):
             raise HTTPException(502, str(error)) from error
         return {"parcel": vworld.public(parcel), **judged, "source": vworld.SOURCE}
 
+    @app.get("/api/ecology/status")
+    def ecology_status():
+        from . import ecology
+
+        return ecology.status()
+
     @app.get("/api/vworld/status")
     def vworld_status():
         """VWorld 키가 이 서버에서 동작하는지 (해외 서버 접속 제한 확인용)."""

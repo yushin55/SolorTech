@@ -199,9 +199,9 @@ def _adjust_tiers(ordinance, pnu, area, today=None):
     today = today or datetime.now(ZoneInfo("Asia/Seoul")).date()
     tiers, name = ordinance["tiers"], ordinance["name"]
     if name == "충주시" and _is_rural(pnu):
-        return [(100, 5)], " · 읍·면 지역 100m 기준"
+        return [(100, 5)], " 읍·면 지역"
     if name == "예산군" and area is not None and area < 2000 and today >= date(2026, 12, 31):
-        return [(100, 5)], " · 2천㎡ 미만 100m 기준"
+        return [(100, 5)], " 2천㎡ 미만 부지"
     return tiers, ""
 
 
@@ -414,7 +414,7 @@ def _apply_land_use(items, land, floating):
         if rows:
             worst = max((zone["result"] for zone in rows), key=RANK.get)
             row["result"] = _stricter(row["result"], worst)
-            row["reason"] += f" 토지이용계획: {describe(rows)}."
+            row["reason"] = f"{row['reason']} 토지이용계획: {describe(rows)}.".strip()
             notes = [f"{zone['name']}: {zone['note']}" for zone in rows if zone.get("note")]
             row["conditions_to_pass"] = list(dict.fromkeys(row["conditions_to_pass"] + notes))
         elif none_text and row["result"] in ("CHECK", "UNJUDGED", "PASS"):

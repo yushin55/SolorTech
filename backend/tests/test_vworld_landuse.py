@@ -207,6 +207,7 @@ def test_ecology_grades_parse_gml(monkeypatch):
 
     class Response:
         text = gml
+        status_code = 200
 
         def raise_for_status(self):
             pass
