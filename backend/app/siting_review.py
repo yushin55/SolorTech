@@ -510,7 +510,10 @@ def _apply_land_use(items, land, floating):
             row.update(result="PASS", needs_manual_check=[],
                        reason="토지이용계획상 하천구역·소하천구역·공유수면에 해당하지 않으며, 지목에 하천·구거가 없습니다.")
     for number in (7, 8, 10, 11) if not floating else (6, 7, 8, 10, 11):
-        escalate(number, landuse.for_item(land, number))
+        rows = landuse.for_item(land, number)
+        if floating and number == 10:
+            rows = [zone for zone in rows if zone.get("relation") != "접함"]  # 27판: 수상이면 '접함' 육지는 표시 안 함
+        escalate(number, rows)
     # 8 경사도: VWorld 지목으로 임야(산지) 여부를 정한다 — "VWorld 연결 전" 수동 확인 안내를 바꾼다.
     slope = by_id[8]
     if parcels and not floating:
@@ -519,7 +522,9 @@ def _apply_land_use(items, land, floating):
         if "임" in categories:
             slope["reason"] += " 지목에 임야가 있어 산지관리법 기준(평균경사 15° 이하, 산지일시사용허가)을 적용합니다."
             if "15° 초과" in slope["reason"]:
-                slope["result"] = _stricter(slope["result"], "BLOCK")
+                # 36판: 90m DEM 결과로는 BLOCK을 내지 않는다 — 확인 필요로 두고 측량 확인을 안내
+                slope["result"] = _stricter(slope["result"], "CHECK")
+                slope["reason"] += " 90m 격자 표고 자료라 측량 평균경사도로 확인해야 하며, 15°를 넘으면 설치할 수 없습니다."
         elif categories:
             slope["reason"] += f" 지목({', '.join(sorted(categories))})에 임야가 없어 산지 경사 기준은 해당하지 않습니다."
         slope["needs_manual_check"] = manual
@@ -777,9 +782,12 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
             shown = ", ".join(sorted(c for c in categories if c)) or "미확인"
             row.update(result="CHECK", label=LABELS["CHECK"], conditions_to_pass=[],
                        reason=f"선택한 위치가 수면이 아닙니다(지목 {shown}). 지도에서 수면을 다시 고르거나 사업 유형을 지상으로 바꾸세요.")
+            scope_note = "확인 필요 · 선택한 위치가 수면이 아님"
 
     decisive = [row for row in items if row["result"] not in ("INFO", "UNJUDGED")]
     overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"
+    if scope_note.startswith("확인 필요"):
+        overall = "CHECK"  # 36판: 수상 규칙으로 판정하지 않고 종합 CHECK
     unjudged = [row["id"] for row in items if row["result"] == "UNJUDGED"]
     return {"as_of": AS_OF, "reviewed_on": datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat(), "site_type": site_type,
             "area_m2": round(area, 1), "capacity_kw": capacity_kw,

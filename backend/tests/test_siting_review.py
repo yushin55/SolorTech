@@ -141,4 +141,5 @@ def test_v36_no_parcel_is_out_of_range_and_floating_needs_water(offline, monkeyp
         "parcels": [{"pnu": "4313025021100010000", "jibun": "산1임", "category": "임"}]})
     floating = run(site, rows, monkeypatch, site_type="floating")
     assert by_id(floating, 6)["result"] == "CHECK" and "수면이 아닙니다" in by_id(floating, 6)["reason"]
+    assert floating["overall"] == "CHECK" and "수면이 아님" in floating["overall_label"]
     assert floating["place"]["basis"].startswith("필지 PNU") and floating["place"]["city"] == "충주시"
