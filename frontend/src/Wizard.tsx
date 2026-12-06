@@ -16,6 +16,7 @@ import {
   WeatherStationCard,
 } from "./Business";
 import { ReviewSteps, Verdict } from "./Steps";
+import { energyBand } from "./energyBasis";
 import { gradeInfo, gradeOf } from "./mapData";
 import type { ClimateMode, MapSelection } from "./MapView";
 
@@ -84,6 +85,7 @@ export default function Wizard(p: WizardProps) {
     n === 1 ? !!p.candidate : n === 2 ? !!result && !p.dirty : !!result && !p.stale && n < p.step;
   const info = WIZARD_STEPS[p.step - 1];
   const analysisStep = p.step >= 3;
+  const [lockedHint, setLockedHint] = useState("");
 
   async function next() {
     // Save and (re)run when conditions changed or nothing is computed yet.
@@ -102,9 +104,15 @@ export default function Wizard(p: WizardProps) {
           return (
             <li key={s.no} className={state}>
               <button
-                disabled={state === "locked"}
+                aria-disabled={state === "locked"}
                 aria-current={s.no === p.step ? "step" : undefined}
-                onClick={() => p.setStep(s.no)}
+                onClick={() => {
+                  if (state !== "locked") {
+                    setLockedHint("");
+                    p.setStep(s.no);
+                  } else setLockedHint(!p.candidate || !p.design ? "먼저 지도에서 부지를 골라 주세요. ②~⑥은 후보지를 고른 뒤 열립니다."
+                    : "② 설계 조건에서 분석을 먼저 실행해 주세요.");
+                }}
                 title={state === "locked" ? "앞 단계를 먼저 마치세요" : s.label}
               >
                 <span className="dot">{state === "done" ? <Check size={16} strokeWidth={3} /> : s.no}</span>
@@ -114,6 +122,9 @@ export default function Wizard(p: WizardProps) {
           );
         })}
       </ol>
+      {lockedHint && !(p.candidate && p.design && lockedHint.startsWith("먼저")) && (
+        <p className="stepper-hint" role="status">{lockedHint}</p>
+      )}
 
       <section className="wizard-head">
         <h2>{info.title}</h2>
@@ -191,7 +202,10 @@ export default function Wizard(p: WizardProps) {
             }
             onClick={() => void next()}
           >
-            {(p.step === 2 && (p.dirty || !result || p.stale)) || ((p.step === 4 || p.step === 5) && p.dirty)
+            {p.running && <span className="spinner" aria-hidden="true" />}
+            {p.running
+              ? "분석 준비 중…"
+              : (p.step === 2 && (p.dirty || !result || p.stale)) || ((p.step === 4 || p.step === 5) && p.dirty)
               ? "저장하고 분석"
               : "다음"}
             <ChevronRight size={16} aria-hidden="true" />
@@ -246,7 +260,7 @@ function SiteStep(p: WizardProps & { mappedSite: MapSelection; onPickMappedSite:
     <div className={`site-step climate-site-step mode-${climateMode}`}>
       <div className={`site-panel climate-controls${controlsOpen ? " controls-open" : ""}`}>
         <button className="climate-mobile-toggle" aria-expanded={controlsOpen} onClick={() => setControlsOpen((old) => !old)}>지도 레이어·후보지 설정 {controlsOpen ? "접기" : "열기"}</button>
-        <div className="climate-brand"><Sun size={24} /><div><strong>태양광 지도</strong><span>SOLAR ATLAS</span></div></div>
+        <div className="climate-brand"><Sun size={24} /><div><strong>태양광 지도</strong></div></div>
         <nav className="climate-sections" aria-label="태양광 지도 보기">
           {([{ id: "potential", label: "태양광 잠재량", icon: Sun }, { id: "generation", label: "태양광 발전현황", icon: PanelsTopLeft },
             { id: "regulations", label: "규제요인", icon: ShieldCheck }] as const).map(({ id, label, icon: Icon }) =>
@@ -265,6 +279,7 @@ function SiteStep(p: WizardProps & { mappedSite: MapSelection; onPickMappedSite:
             }}
           >
             {!p.workspace.candidates.length && <option value="">아직 없음</option>}
+            {!!p.workspace.candidates.length && !p.candidate && <option value="" disabled>지도에서 고르거나 목록에서 선택</option>}
             {p.workspace.candidates.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -474,7 +489,7 @@ function WeatherLink({ info }: { info: SiteInfo | null }) {
               {num(info.irradiance_station.distance_km, 1)} km
             </>
           ) : (
-            "100 km 안에 일사 관측 자료가 있는 관측소 없음"
+            "100 km 안에 일사계 관측소가 없어 전국 공통 월별 계수(서울 일사계)로 보정"
           )}
         </dd>
       </div>
@@ -498,6 +513,7 @@ function DesignStep(p: WizardProps) {
   const designs = p.workspace.designs.filter((d) => d.candidate_id === p.candidate?.id);
   return (
     <div className="design-step">
+      <p className="design-default-hint">기본값으로 채워져 있어요. 현장에 맞게 수정한 뒤 분석하세요.</p>
       <div className="design-bar">
         <label className="field">
           <span>설계 대안</span>
@@ -582,8 +598,8 @@ function FinalStep(p: WizardProps & { run: Run }) {
       "연간 발전량",
       num(r.annual_kwh / 1000, 1),
       "MWh",
-      r.calibration && r.energy_basis === "calibrated"
-        ? `범위 ${num(r.calibration.annual_p10_kwh / 1000, 0)}–${num(r.calibration.annual_p90_kwh / 1000, 0)}`
+      energyBand(r)
+        ? `${r.energy_basis === "v8" ? "보수적~낙관적" : "범위"} ${num(energyBand(r)!.p10 / 1000, 0)}–${num(energyBand(r)!.p90 / 1000, 0)}`
         : "물리 모델 단독",
     ],
     ["편익·비용비 (B/C)", num(e.bc, 2), "", `총 공사비 ${num(e.capex / 100000000, 1)}억 원`],

@@ -123,6 +123,7 @@ export type Project = {
   name: string;
   description: string;
   demo: boolean;
+  start?: boolean;
   candidate_count?: number;
   design_count?: number;
   last_analysis_at?: string;
@@ -195,12 +196,71 @@ export type MonthRow = {
   energy_kwh: number;
   physics_kwh: number;
   calibrated_kwh?: number;
+  team_kwh?: number;
+  v8_kwh?: number;
+  /** v8: forecast month this calendar month stands for, e.g. "2027-01" */
+  period?: string;
+  precip_mm?: number;
   p10_kwh?: number;
   p90_kwh?: number;
   ratio?: number;
   poa_kwh_m2: number;
   ghi_kwh_m2: number;
   temp_air: number;
+};
+export type TeamModel = {
+  model: string;
+  model_label: string;
+  formula: string;
+  terms: Record<string, string>;
+  coefficients: { a: number; gamma: number; eta: number; beta: number };
+  fitted_on: string;
+  source: string;
+  limits: string[];
+  annual_kwh: number;
+  annual_p10_kwh: number;
+  annual_p90_kwh: number;
+  annual_by_year: { year: number; energy_kwh: number }[];
+  band_basis: string;
+  validation: {
+    method: string;
+    plants: number;
+    plant_days: number;
+    daily_wape_pct: number;
+    baseline_daily_wape_pct: number;
+    monthly_wape_pct: number;
+    annual_wape_pct: number;
+    bias_pct: number;
+  };
+};
+export type TeamV8 = {
+  model: string;
+  model_label: string;
+  formula: string;
+  terms: Record<string, string>;
+  coefficients: { scale: number; beta0: number; beta1_per_hour: number; cloudy_weight: number };
+  fitted_on: string;
+  source: string;
+  limits: string[];
+  as_of: string;
+  period: string;
+  station: { id: number; name: string; distance_km: number; latitude: number; longitude: number; min_history_years: number; latest_day: string };
+  annual_kwh: number;
+  annual_conservative_kwh: number | null;
+  annual_optimistic_kwh: number | null;
+  periods: { period: string; energy_kwh: number }[];
+  range_label: string;
+  range_basis: string;
+  validation: {
+    monthly_wape_pct: number;
+    daily_wape_pct: number;
+    annual_wape_pct: number;
+    plant_months: number;
+    plants: number;
+    weather: string;
+    forecast_weather_validated: boolean;
+  };
+  monthly: { period: string; month: number; energy_kwh: number; conservative_kwh: number; optimistic_kwh: number; tilt: number; years: number[] }[];
 };
 export type CostItem = {
   key: string;
@@ -217,7 +277,9 @@ export type Result = {
   specific_yield: number;
   capacity_factor_pct: number;
   daily_hours: number;
-  energy_basis: "calibrated" | "physics";
+  energy_basis: "v8" | "team" | "calibrated" | "physics";
+  team_model?: TeamModel | null;
+  team_v8?: TeamV8 | null;
   monthly: MonthRow[];
   physics: {
     annual_kwh: number;
@@ -468,6 +530,14 @@ export type CatalogInverter = {
   ac_voltage_v?: number;
   ac_frequency_hz?: number;
   max_ac_current_a?: number;
+  power_factor?: number;
+  voc_limit_at_10c_v?: number;
+  input_breaker_a?: number;
+  output_breaker_a?: number;
+  recommended_max_pv_kwp?: number;
+  protection?: string;
+  operating_temp_c?: string;
+  ks_certificate?: string;
   warnings?: string[];
 };
 export type Catalog = {
@@ -495,9 +565,33 @@ export type Catalog = {
     voc_v?: number;
     voltage_temp_coeff_pct?: number;
     gamma_pdc?: number;
+    series?: string;
+    short_label?: string;
+    price_basis?: string;
+    imp_a?: number;
+    isc_a?: number;
+    isc_temp_coeff_pct?: number;
+    vmp_temp_coeff_pct?: number;
+    vmp_temp_coeff_estimated?: boolean;
+    efficiency_pct?: number;
+    weight_kg?: number;
+    front_load_pa?: number | null;
+    rear_load_pa?: number | null;
+    max_system_voltage_v?: number;
+    max_series_fuse_a?: number;
+    nmot_c?: string;
+    bifaciality_pct?: number;
+    bifaciality_note?: string;
+    /** suitable: 수상 전용·가능, unsuitable: 지상·지붕용, unconfirmed: 제조사 확인 필요 */
+    floating?: "suitable" | "unsuitable" | "unconfirmed";
+    floating_note?: string;
+    discontinued?: string;
+    source_verified?: boolean;
+    warnings?: string[];
   }[];
   guideline: string;
 };
+export type CatalogModule = Catalog["modules"][number];
 export type WaterBody = {
   id: string;
   data_source?: string;

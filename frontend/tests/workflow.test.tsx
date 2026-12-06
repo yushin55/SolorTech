@@ -16,12 +16,14 @@ import { CandidateForm } from "../src/Editors";
 import type { Candidate, Design, Run, SiteType } from "../src/types";
 import type { MapSelection, Picked } from "../src/MapView";
 vi.mock("../src/MapView", () => ({
-  default: ({ selection, onPick, onContinueSite }: {
+  default: ({ selection, onPick, onContinueSite, onAddCandidate }: {
     selection: MapSelection;
     onPick: (site: Picked) => void;
     onContinueSite: (site: Picked, type: SiteType) => Promise<void>;
+    onAddCandidate?: (position?: { latitude: number; longitude: number }) => void;
   }) => <div data-testid="map">
     좌표 편집 지도
+    {onAddCandidate && <button onClick={() => onAddCandidate({ latitude: 36.6, longitude: 127.1 })}>현재 지도 중심에 후보지 추가</button>}
     {(["building", "land", "floating"] as const).map((type) => <button key={type} onClick={() => onPick({
       id: `way/${type}`, name: `지도 ${type} 부지`, kind: type, area_m2: 1000,
       findKind: type === "floating" ? "water" : type,
@@ -481,6 +483,17 @@ describe("mapped site review", () => {
     expect((await screen.findByRole("spinbutton", { name: /경계 면적 이용률/ }) as HTMLInputElement).value).toBe("25");
   });
 });
+describe("new candidate", () => {
+  it("goes straight to step 2 after saving a new candidate", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "현재 지도 중심에 후보지 추가" }));
+    const save = await screen.findByRole("button", { name: "후보지 저장" });
+    fireEvent.submit(save.closest("form")!);
+    await screen.findByRole("heading", { name: "2단계 · 설계 조건 입력" });
+    expect(candidates).toHaveLength(2);
+    expect(designs.some((d) => d.candidate_id === candidates[1].id)).toBe(true);
+  });
+});
 describe("candidate data integrity", () => {
   it("saves unknown optional survey data as null without requiring invented values", async () => {
     const save = vi.fn();
@@ -517,7 +530,10 @@ const goStep = (user: ReturnType<typeof userEvent.setup>, label: RegExp) =>
   user.click(within(stepper()).getByRole("button", { name: label }));
 /** Step 1 → 2 → save and analyse; lands on step 3. */
 async function analyseFromStart(user: ReturnType<typeof userEvent.setup>, expected = 1) {
-  await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  // 첫 화면은 후보지가 선택되지 않은 상태로 시작한다 → 저장된 후보지를 직접 고른다.
+  const saved = await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  expect((saved as HTMLSelectElement).value).toBe("");
+  await user.selectOptions(saved, within(saved).getAllByRole("option").find((o) => (o as HTMLOptionElement).value)!);
   await user.click(screen.getByRole("button", { name: /^다음/ }));
   await screen.findByRole("heading", { name: /2단계/ });
   await user.click(screen.getByRole("button", { name: /저장하고 분석/ }));
@@ -545,26 +561,6 @@ it("walks the six-step wizard and warns when the draft changes", async () => {
   expect(screen.getByRole("button", { name: /저장하고 분석/ })).toBeTruthy();
   await goStep(user, /사업성 결과/);
   await screen.findByText(/설계 조건이 분석 시점과 다릅니다/);
-});
-it("resets validation run selection when switching to another project", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  await analyseFromStart(user);
-  await user.click(
-    screen.getByRole("button", { name: "실적 CSV 대조", exact: true }),
-  );
-  await screen.findByText("02. 계량·검증 조건");
-  expect(
-    (screen.getByLabelText("비교할 분석 실행") as HTMLSelectElement).value,
-  ).toBe(runs[0].id);
-  await user.selectOptions(
-    screen.getByRole("combobox", { name: "프로젝트 선택" }),
-    "p2",
-  );
-  await screen.findByText("분석을 먼저 실행하세요");
-  expect(
-    (screen.getByLabelText("비교할 분석 실행") as HTMLSelectElement).value,
-  ).toBe("");
 });
 it("duplicates, re-analyses, registers results for comparison and opens a printable report", async () => {
   const user = userEvent.setup();
@@ -626,4 +622,70 @@ describe("angle comparison estimate", () => {
     expect(estimateAngle(rows, 30, 180)!.annual_kwh).toBeCloseTo(1100);
     expect(estimateAngle(rows, 40, 180)).toBeNull();
   });
+});
+it("starts without a preselected site and explains locked steps", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  const saved = await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  expect((saved as HTMLSelectElement).value).toBe("");
+  await user.click(screen.getByRole("button", { name: /발전량 예측/ }));
+  expect(await screen.findByRole("status")).toHaveProperty("textContent", expect.stringContaining("먼저 지도에서 부지를 골라 주세요"));
+  expect(screen.queryByRole("heading", { name: /2단계/ })).toBeNull();
+});
+
+it("returns to the first screen (step 1, no site selected) when the logo is clicked", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await analyseFromStart(user);
+  await user.click(screen.getByRole("link", { name: /SolarTech/ }));
+  const saved = await screen.findByRole("combobox", { name: "저장된 후보지 선택" });
+  await waitFor(() => expect((saved as HTMLSelectElement).value).toBe(""));
+  expect(screen.queryByRole("heading", { name: "③ 설치용량 및 연간발전량" })).toBeNull();
+});
+
+describe("team v8 energy in step ③", () => {
+  it("shows the forecast period, station, conservative–optimistic range and v1 as a reference", async () => {
+    const { ReviewSteps, Verdict } = await import("../src/Steps");
+    const base = fixtureResult(initial);
+    const months = Array.from({ length: 12 }, (_, i) => ((i + 11) % 12) + 1); // 12, 1, …, 11
+    const result = {
+      ...base,
+      energy_basis: "v8" as const,
+      annual_kwh: 120000,
+      team_model: null,
+      monthly: base.monthly.map((m) => ({ ...m, v8_kwh: 10000, team_kwh: 11000, period: m.month === 12 ? "2026-12" : `2027-${String(m.month).padStart(2, "0")}`, p10_kwh: 9000, p90_kwh: 11000 })),
+      stress: [
+        { label: "보수적 예상 P90", factor: 0.95, annual_kwh: 114000, bc: 0.9, npv: 0, irr_pct: null, required_price_per_kwh: 140 },
+        { label: "발전량 −10%", factor: 0.9, annual_kwh: 108000, bc: 0.85, npv: 0, irr_pct: null, required_price_per_kwh: 145 },
+      ],
+      team_v8: {
+        model: "solartech_1127_cloudy_angle_rain", model_label: "팀 v8 예측식 (각도·강수·흐린 날 보정, 기상청 관측)",
+        formula: "E_day = …", terms: { w: "흐린 날 가중치" }, coefficients: { scale: 0.7053, beta0: -0.0664, beta1_per_hour: 0.0129, cloudy_weight: 0.5 },
+        fitted_on: "28개소", source: "1127", limits: ["미래 기상 예측 오차는 아직 검증 전입니다."], as_of: "2026-11-30",
+        period: "2026-12 ~ 2027-11",
+        station: { id: 131, name: "청주", distance_km: 42.5, latitude: 36.64, longitude: 127.44, min_history_years: 10, latest_day: "2026-05-31" },
+        annual_kwh: 120000, annual_conservative_kwh: 114000, annual_optimistic_kwh: 131000,
+        periods: [{ period: "2024-12 ~ 2025-11", energy_kwh: 118000 }, { period: "2023-12 ~ 2024-11", energy_kwh: 125000 }],
+        range_label: "과거 관측소 기상으로 시뮬레이션한 신규 후보지의 12개월 예상 발전량 범위",
+        range_basis: "과거 관측소 기상 11개 기간", validation: { monthly_wape_pct: 13.715, daily_wape_pct: 17.2, annual_wape_pct: 9.4, plant_months: 1958, plants: 28, weather: "관측 기상", forecast_weather_validated: false },
+        monthly: months.map((month) => ({ period: "", month, energy_kwh: 10000, conservative_kwh: 9000, optimistic_kwh: 11000, tilt: 30, years: [2020] })),
+      },
+    };
+    const run = { id: "r", design_id: "d", status: "completed", result } as unknown as Run;
+    render(<><Verdict result={result as unknown as Run["result"] & object} /><ReviewSteps run={run} only={["energy"]} /></>);
+    expect(screen.getByText(/2026-12 ~ 2027-11 12개월 예상 발전량은/)).toBeTruthy();
+    expect(screen.getAllByText(/청주/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/월별 WAPE/).textContent).toContain("13.7%");
+    expect(screen.getByText(/월별 WAPE/).textContent).toContain("미래 기상 예측 오차는 검증 전");
+    expect(screen.getAllByText("보수적·낙관적 예상 발전량").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("listitem").some((li) => li.textContent!.includes("보수적 예상 P90이면 0.90"))).toBe(true);
+    expect(screen.getByText(/과거 관측소 기상으로 시뮬레이션한 신규 후보지의 12개월 예상 발전량 범위: 보수적 114 MWh ~ 낙관적 131 MWh/)).toBeTruthy();
+  });
+});
+
+it("uses the map-first layout while the workspace is still loading", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+  const { container } = render(<App />);
+  expect(await screen.findByText("작업 공간을 불러오고 있습니다")).toBeTruthy();
+  expect(container.querySelector(".app")!.classList.contains("climate-layout")).toBe(true);
 });

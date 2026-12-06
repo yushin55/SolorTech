@@ -5,7 +5,9 @@ Results are mapped features, not surveyed shorelines; water level changes the
 real surface area through the year.
 """
 
+import base64
 import copy
+import gzip
 import json
 import math
 import os
@@ -19,6 +21,8 @@ import httpx
 from pyproj import Geod
 from shapely.geometry import LineString, MultiPolygon, Polygon, mapping
 from shapely.ops import linemerge, polygonize, unary_union
+
+from . import memory
 
 # Public Overpass instances; both are asked at once and the first answer wins,
 # because the main instance is often slow under load.
@@ -41,8 +45,13 @@ KIND_LABELS = {"reservoir": "저수지", "lake": "호수", "pond": "연못", "ba
 
 _geod = Geod(ellps="WGS84")
 _cache = OrderedDict()
+# Cells also live on disk/Firestore; a dense city cell is several MB in Python
+# objects, so 128 of them alone could fill the 512 MB free instance. 16 cells
+# kept the idle server near the 400 MB guard (caches wiped on every map click).
+MEMORY_CELLS = int(os.getenv("MAP_MEMORY_CELLS", "6"))
 _lock = threading.Lock()
 _last_request_at = None
+memory.on_pressure(_cache.clear)
 
 
 def _validate_bbox(west, south, east, north, max_width=MAX_WIDTH, max_height=MAX_HEIGHT):
@@ -254,7 +263,47 @@ def _cache_path(key, prefix):
     return directory / ("_".join(f"{v:.2f}" if prefix else f"{v:.1f}" for v in key) + ".json")
 
 
-def _read_disk(key, prefix=""):
+# Shared map-boundary cache: Render's disk is wiped on every deploy, so map cells
+# are also kept in the app repository when it is persistent (Firestore Spark).
+# One cell is one document (gzip + base64); cells over ~900 KB stay disk-only.
+STORE_KIND = "map_cache"
+STORE_LIMIT = 900_000
+_store = None
+
+
+def configure_store(repository):
+    global _store
+    _store = repository
+
+
+def _store_id(key, prefix):
+    return f"{prefix or 'water'}:" + "_".join(f"{v:.2f}" for v in key)
+
+
+def _read_store(key, prefix):
+    if _store is None:
+        return None
+    try:
+        record = _store.get(STORE_KIND, _store_id(key, prefix))
+        if not record or time.time() - float(record.get("saved_at", 0)) >= DISK_TTL:
+            return None
+        return json.loads(gzip.decompress(base64.b64decode(record["data"])).decode("utf-8"))
+    except Exception:  # quota, network, corrupt record: a cache miss
+        return None
+
+
+def _write_store(key, rows, prefix):
+    if _store is None:
+        return
+    try:
+        data = base64.b64encode(gzip.compress(json.dumps(rows, ensure_ascii=False).encode("utf-8"))).decode("ascii")
+        if len(data) <= STORE_LIMIT:
+            _store.put(STORE_KIND, {"id": _store_id(key, prefix), "saved_at": time.time(), "data": data})
+    except Exception:
+        pass
+
+
+def _read_local(key, prefix):
     path = _cache_path(key, prefix)
     try:
         if time.time() - path.stat().st_mtime < DISK_TTL:
@@ -264,7 +313,7 @@ def _read_disk(key, prefix=""):
     return None
 
 
-def _write_disk(key, rows, prefix=""):
+def _write_local(key, rows, prefix):
     try:
         path = _cache_path(key, prefix)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -273,6 +322,20 @@ def _write_disk(key, rows, prefix=""):
         temporary.replace(path)
     except OSError:
         pass  # A read-only data folder only costs a repeat download.
+
+
+def _read_disk(key, prefix=""):
+    rows = _read_local(key, prefix)
+    if rows is None:
+        rows = _read_store(key, prefix)
+        if rows is not None:
+            _write_local(key, rows, prefix)
+    return rows
+
+
+def _write_disk(key, rows, prefix=""):
+    _write_local(key, rows, prefix)
+    _write_store(key, rows, prefix)
 
 
 def _rows_for(key, prefix="", query=_query, parse=_parse, subject="수면"):
@@ -295,7 +358,7 @@ def _rows_for(key, prefix="", query=_query, parse=_parse, subject="수면"):
             raise ConnectionError(f"{subject} 자료 서버(OpenStreetMap)가 응답하지 않습니다. 공용 서버가 혼잡할 수 있으니 잠시 후 다시 시도하세요.") from error
         _write_disk(key, rows, prefix)
     _cache[cache_key] = (time.monotonic() + CACHE_TTL, rows)
-    while len(_cache) > 128:
+    while len(_cache) > MEMORY_CELLS:
         _cache.popitem(last=False)
     return rows
 

@@ -3633,24 +3633,24 @@ strong.negative {
 .support-error { margin: 0; color: var(--danger); font-size: 13px; }
 
 /* Map workspace: controls, analysis summary, and a full-height map. */
-.app:has(.climate-map) { grid-template-columns: 72px minmax(0, 1fr); height: 100dvh; overflow: hidden; }
-.app:has(.climate-map) .sidebar { padding: 16px 7px; gap: 16px; }
-.app:has(.climate-map) .brand { width: 42px; height: 42px; overflow: hidden; padding: 0; margin: 0 auto; }
-.app:has(.climate-map) .brand img { width: 206px; max-width: none; height: 42px; object-fit: cover; object-position: left; }
-.app:has(.climate-map) .brand small, .app:has(.climate-map) .sidebar-foot { display: none; }
-.app:has(.climate-map) .nav-group { padding: 8px 0; }
-.app:has(.climate-map) .nav button { display: flex; flex-direction: column; gap: 5px; padding: 10px 2px; text-align: center; border-radius: 8px; }
-.app:has(.climate-map) .nav-label { font-size: 10px; line-height: 1.4; max-width: 58px; }
-.app:has(.climate-map) .nav button svg { width: 21px; height: 21px; }
-.app:has(.climate-map) .main { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: white; }
-.app:has(.climate-map) .topbar { flex: 0 0 64px; height: 64px; padding: 10px 20px; margin: 0; z-index: 850; background: white; }
-.app:has(.climate-map) .topbar .btn { min-height: 34px; }
-.app:has(.climate-map) .page-header, .app:has(.climate-map) .footer { display: none; }
+.app.climate-layout { grid-template-columns: 72px minmax(0, 1fr); height: 100dvh; overflow: hidden; }
+.app.climate-layout .sidebar { padding: 16px 7px; gap: 16px; }
+.app.climate-layout .brand { width: 42px; height: 42px; overflow: hidden; padding: 0; margin: 0 auto; }
+.app.climate-layout .brand img { width: 206px; max-width: none; height: 42px; object-fit: cover; object-position: left; }
+.app.climate-layout .brand small, .app.climate-layout .sidebar-foot { display: none; }
+.app.climate-layout .nav-group { padding: 8px 0; }
+.app.climate-layout .nav button { display: flex; flex-direction: column; gap: 5px; padding: 10px 2px; text-align: center; border-radius: 8px; }
+.app.climate-layout .nav-label { font-size: 11.5px; line-height: 1.4; max-width: 58px; }
+.app.climate-layout .nav button svg { width: 21px; height: 21px; }
+.app.climate-layout .main { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: white; }
+.app.climate-layout .topbar { flex: 0 0 64px; height: 64px; padding: 10px 20px; margin: 0; z-index: 850; background: white; }
+.app.climate-layout .topbar .btn { min-height: 34px; }
+.app.climate-layout .page-header, .app.climate-layout .footer { display: none; }
 .map-workspace { display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 0; }
 .map-workspace > .stepper { order: 2; flex: 0 0 48px; min-height: 48px; margin: 0; padding: 6px 22px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: white; }
 .map-workspace > .stepper li button { padding: 0; display: flex; flex-direction: row; justify-content: center; gap: 7px; }
-.map-workspace > .stepper .dot { width: 25px; height: 25px; font-size: 11px; }
-.map-workspace > .stepper .label { margin: 0; font-size: 11px; }
+.map-workspace > .stepper .dot { width: 25px; height: 25px; font-size: 12.5px; }
+.map-workspace > .stepper .label { margin: 0; font-size: 12.5px; }
 .map-workspace > .stepper li::before, .map-workspace > .stepper li::after { display: none; }
 .map-workspace > .wizard-head, .map-workspace > .wizard-nav { display: none; }
 .map-workspace > .wizard-body { flex: 1; min-height: 0; }
@@ -3658,45 +3658,46 @@ strong.negative {
 .climate-controls { padding: 0 14px 20px; height: 100%; min-height: 0; gap: 16px; overflow: auto; border-right: 1px solid var(--line); background: #fbfcfd; }
 .climate-brand { display: flex; align-items: center; gap: 9px; padding: 20px 0 15px; color: #086ca7; }
 .climate-brand strong { display: block; font-size: 18px; letter-spacing: -.5px; }
-.climate-brand span { display: block; font-size: 9px; letter-spacing: 2px; color: #7394a8; }
+.climate-brand span { display: block; font-size: 10.5px; letter-spacing: 2px; color: #7394a8; }
 .climate-sections { display: grid; gap: 4px; margin: -4px -6px 4px; padding-bottom: 15px; border-bottom: 1px solid var(--line); }
-.climate-sections button { display: flex; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 7px; color: #627687; font-size: 12px; text-align: left; font-weight: 600; }
+.climate-sections button { display: flex; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 7px; color: #627687; font-size: 13px; text-align: left; font-weight: 600; width: 100%; min-width: 0; white-space: normal; line-height: 1.3; }
+.climate-sections button > svg { flex: none; }
 .climate-sections button > svg:last-child { margin-left: auto; }
 .climate-sections button[aria-pressed="true"] { background: #076ca8; color: white; box-shadow: 0 3px 8px #0055961a; }
-.climate-controls .field > span { font-size: 11px; color: #60778a; }
-.climate-controls select { min-height: 35px; border-radius: 5px; padding: 5px; font-size: 11px; }
+.climate-controls .field > span { font-size: 12.5px; color: #60778a; }
+.climate-controls select { min-height: 35px; border-radius: 5px; padding: 5px; font-size: 12.5px; }
 .climate-layer-controls { padding: 0; }
 .climate-layer-controls[hidden] { display: none; }
 .climate-layer-controls h3 { font-size: 12px; color: #27495e; margin: 0 0 14px; }
-.climate-control-caption { color: #91a0ac; font-size: 10px; letter-spacing: .4px; margin: 16px 0 7px; }
-.climate-layer-row { display: flex; align-items: center; gap: 7px; min-height: 33px; font-size: 11px; color: #425c6e; cursor: pointer; }
+.climate-control-caption { color: #91a0ac; font-size: 11.5px; letter-spacing: .4px; margin: 16px 0 7px; }
+.climate-layer-row { display: flex; align-items: center; gap: 7px; min-height: 33px; font-size: 12.5px; color: #425c6e; cursor: pointer; }
 .climate-layer-row input { width: 13px; height: 13px; min-height: 0; margin: 0 2px 0 0; accent-color: #0874b2; }
 .climate-layer-row i { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; background: #b89270; color: white; }
 .climate-layer-row.water i { background: #008da3; }
 .climate-layer-row.land i { background: #a26036; }
 .climate-layer-row.other i { background: #9753b6; }
 .climate-layer-row .boundary-key { width: 12px; height: 12px; border-radius: 2px; }
-.climate-layer-row > span { margin-left: auto; font-size: 10px; color: #93a6b1; }
-.climate-opacity { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 10px; color: #6c8392; margin: 15px 0; }
+.climate-layer-row > span { margin-left: auto; font-size: 11.5px; color: #93a6b1; }
+.climate-opacity { display: grid; grid-template-columns: 1fr auto; gap: 8px; font-size: 11.5px; color: #6c8392; margin: 15px 0; }
 .climate-opacity input { grid-column: 1 / -1; grid-row: 2; padding: 0; min-height: 12px; height: 12px; accent-color: #0873ad; }
-.climate-control-note { font-size: 10px; color: #889aa7; line-height: 1.8; }
-.climate-site-settings { padding: 14px 0; border-top: 1px solid var(--line); font-size: 11px; }
+.climate-control-note { font-size: 12px; color: #5a6f7e; line-height: 1.8; }
+.climate-site-settings { padding: 14px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
 .climate-site-settings > summary { color: #3b5e73; cursor: pointer; font-weight: 600; }
 .climate-site-settings .site-card { padding: 12px 0; border: 0; background: none; }
-.climate-site-settings :is(p, .hint, .field-note, .btn, label, dt, dd, summary) { font-size: 11px; }
-.climate-continue.btn { padding: 8px; min-height: 36px; font-size: 10px; white-space: normal; }
-.climate-data-note { margin-top: auto; font-size: 10px; color: #54768a; padding-top: 18px; border-top: 1px solid var(--line); }
+.climate-site-settings :is(p, .hint, .field-note, .btn, label, dt, dd, summary) { font-size: 12.5px; }
+.climate-continue.btn { padding: 8px; min-height: 36px; font-size: 11.5px; white-space: normal; }
+.climate-data-note { margin-top: auto; font-size: 11.5px; color: #54768a; padding-top: 18px; border-top: 1px solid var(--line); }
 .climate-data-note i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #29a079; margin-right: 5px; }
 .climate-data-note span { display: block; margin-top: 7px; color: #94a3af; line-height: 1.7; }
 .climate-site-step .site-regulations .regulation-panel { padding: 0; border: 0; background: none; }
-.climate-controls .regulation-panel :is(p, a, label, summary, span) { font-size: 10px; }
+.climate-controls .regulation-panel :is(p, a, label, summary, span) { font-size: 11.5px; }
 .climate-controls .regulation-panel h4 { font-size: 12px; }
 .climate-controls .regulation-layers { max-height: 310px; }
 .climate-site-step .site-primary-map { min-height: 0; height: 100%; }
 .climate-site-step .map-card { padding: 0; border: 0; border-radius: 0; height: 100%; }
 .climate-site-step .map-card > .card-heading, .climate-site-step .map-card > .hint { display: none; }
 .climate-map { position: relative; height: 100%; min-height: 0; display: block; }
-.climate-map .map-body { display: grid; grid-template-columns: 264px minmax(0, 1fr) !important; gap: 0; height: 100%; }
+.climate-map .map-body { position: relative; display: grid; grid-template-columns: var(--summary-width, 292px) minmax(0, 1fr) !important; gap: 0; height: 100%; }
 .climate-map .map-canvas { grid-column: 2; grid-row: 1; height: 100% !important; min-height: 0 !important; border-radius: 0; }
 .climate-map .map-host { height: 100%; border: 0; border-radius: 0; }
 .climate-map .climate-summary { grid-column: 1; grid-row: 1; padding: 0; border: 0; border-right: 1px solid var(--line); border-radius: 0; max-height: none; height: 100%; background: white; overflow: auto; }
@@ -3704,63 +3705,63 @@ strong.negative {
 .climate-summary .selected-site-heading { padding: 12px 16px; background: #096eaa; color: white; }
 .climate-summary .selected-site-kicker { color: white; font-size: 12px; }
 .climate-summary .selected-site > h3 { color: #0c76b1; padding: 22px 17px 9px; font-size: 14px; text-align: center; }
-.climate-summary .selected-site-address { font-size: 10px; text-align: center; padding: 0 14px; }
+.climate-summary .selected-site-address { font-size: 11.5px; text-align: center; padding: 0 14px; }
 .climate-summary .region-solar-content { padding: 13px 17px; }
 .climate-summary .region-solar-content > h4 { font-size: 12px; color: #3e5c70; }
-.climate-summary .rank-note { font-size: 10px; color: #8b9da9; line-height: 1.75; }
-.climate-summary .site-solar-badge { margin: 9px 0; padding: 3px 6px; font-size: 9px; font-weight: 500; }
+.climate-summary .rank-note { font-size: 12.5px; color: #4f6575; line-height: 1.75; }
+.climate-summary .site-solar-badge { margin: 9px 0; padding: 3px 6px; font-size: 10.5px; font-weight: 500; }
 .climate-summary .selected-site-metrics { gap: 14px 8px; padding: 16px 0; border-top: 1px solid #eef2f4; border-bottom: 1px solid #eef2f4; margin: 12px 0; }
-.climate-summary .selected-site-metrics dt { font-size: 10px; color: #8b9ba6; }
-.climate-summary .selected-site-metrics dd { font-size: 15px; color: #28475c; }
-.climate-summary .selected-site-metrics dd small { font-size: 9px; }
-.climate-summary .site-solar-references, .climate-summary .official-solar-stats { font-size: 10px; }
+.climate-summary .selected-site-metrics dt { font-size: 11.5px; color: #8b9ba6; }
+.climate-summary .selected-site-metrics dd { font-size: 17px; color: #28475c; }
+.climate-summary .selected-site-metrics dd small { font-size: 10.5px; }
+.climate-summary .site-solar-references, .climate-summary .official-solar-stats { font-size: 12.5px; color: #4f6575; }
 .climate-summary .official-solar-stats { margin: 6px 17px 20px; }
 .solar-headline { padding: 22px 0 12px; text-align: center; color: #0876b4; }
-.solar-headline > span { display: block; margin-bottom: 6px; font-size: 11px; color: #6d8291; }
+.solar-headline > span { display: block; margin-bottom: 6px; font-size: 12.5px; color: #6d8291; }
 .solar-headline > strong { font-size: 31px; font-weight: 750; letter-spacing: -1.3px; line-height: 1.2; }
-.solar-headline small { font-size: 10px; font-weight: 500; margin-left: 6px; letter-spacing: 0; }
+.solar-headline small { font-size: 11.5px; font-weight: 500; margin-left: 6px; letter-spacing: 0; }
 .solar-headline.actual { color: #087d8c; }
 .solar-month-chart { margin: 22px 0; padding: 16px 12px 12px; border: 1px solid #e3eaf0; border-radius: 8px; background: white; }
-.solar-month-chart figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; margin-bottom: 16px; color: #4d6779; }
-.solar-month-chart figcaption > span { font-size: 9px; color: #9aabb7; }
+.solar-month-chart figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; margin-bottom: 16px; color: #4d6779; }
+.solar-month-chart figcaption > span { font-size: 10.5px; color: #9aabb7; }
 .solar-month-chart ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
-.solar-month-chart li { display: grid; grid-template-columns: 23px minmax(0, 1fr); gap: 4px; align-items: center; font-size: 9px; color: #8396a3; }
+.solar-month-chart li { display: grid; grid-template-columns: 23px minmax(0, 1fr); gap: 4px; align-items: center; font-size: 10.5px; color: #8396a3; }
 .solar-month-track { height: 13px; position: relative; background: #f4f7f9; border-radius: 2px; overflow: hidden; }
 .solar-month-bar { height: 100%; background: #56bde0; border-radius: 2px; }
 .solar-month-bar.winter { background: #aabec9; }.solar-month-bar.spring { background: #f2b52d; }.solar-month-bar.summer { background: #ff9474; }.solar-month-bar.autumn { background: #77c9e7; }
-.solar-month-track b { position: absolute; inset: 0 4px 0 auto; font-size: 8px; font-weight: 600; color: #486474; line-height: 13px; text-shadow: 0 0 3px white; }
-.solar-month-chart > p { margin-top: 10px; color: #96a5b0; font-size: 8px; line-height: 1.6; }
-.solar-year-select { display: flex; gap: 8px; align-items: center; color: #7d919f; font-size: 10px; margin: 12px 0; }
-.solar-year-select select { min-height: 30px; padding: 3px 5px; font-size: 10px; border-radius: 4px; }
-.climate-map > .map-toolbar { position: absolute; z-index: 650; top: 16px; left: 280px; right: 18px; padding: 0; margin: 0; background: none; border: 0; pointer-events: none; }
+.solar-month-track b { position: absolute; inset: 0 4px 0 auto; font-size: 9.5px; font-weight: 600; color: #486474; line-height: 13px; text-shadow: 0 0 3px white; }
+.solar-month-chart > p { margin-top: 10px; color: #96a5b0; font-size: 9.5px; line-height: 1.6; }
+.solar-year-select { display: flex; gap: 8px; align-items: center; color: #7d919f; font-size: 11.5px; margin: 12px 0; }
+.solar-year-select select { min-height: 30px; padding: 3px 5px; font-size: 11.5px; border-radius: 4px; }
+.climate-map > .map-toolbar { position: absolute; z-index: 650; top: 16px; left: calc(var(--summary-width, 292px) + 16px); right: 18px; padding: 0; margin: 0; background: none; border: 0; pointer-events: none; }
 .climate-map .map-toolbar > * { pointer-events: auto; }
 .climate-map .map-search { max-width: 320px; }
 .climate-map .map-search form { border: 0; box-shadow: 0 2px 14px #18394825; border-radius: 5px; overflow: hidden; }
-.climate-map .map-search input { min-height: 40px; font-size: 11px; }
+.climate-map .map-search input { min-height: 40px; font-size: 12.5px; }
 .climate-map .map-toolbar-actions { background: white; border-radius: 5px; padding: 2px; box-shadow: 0 2px 12px #18394820; gap: 0; }
-.climate-map .map-toolbar-actions .btn { min-height: 36px; padding: 0 9px; font-size: 10px; border: 0; }
-.climate-map > .map-feature-status { position: absolute; z-index: 600; bottom: 12px; left: 280px; max-width: 470px; padding: 7px 10px; border-radius: 4px; background: #ffffffed; box-shadow: 0 1px 8px #18394815; font-size: 9px; min-height: 0; }
+.climate-map .map-toolbar-actions .btn { min-height: 36px; padding: 0 9px; font-size: 11.5px; border: 0; }
+.climate-map > .map-feature-status { position: absolute; z-index: 600; bottom: 12px; left: calc(var(--summary-width, 292px) + 16px); max-width: 470px; padding: 7px 10px; border-radius: 4px; background: #ffffffed; box-shadow: 0 1px 8px #18394815; font-size: 10.5px; min-height: 0; }
 .climate-map > .map-modes { position: absolute; z-index: 650; top: 116px; right: 16px; display: grid; padding: 4px; margin: 0; background: #fffffff5; border: 1px solid #dfe8ee; border-radius: 6px; box-shadow: 0 2px 10px #18394815; }
-.climate-map > .map-modes button { font-size: 9px; padding: 8px 6px; border: 0; border-radius: 3px; min-height: 30px; }
+.climate-map > .map-modes button { font-size: 10.5px; padding: 8px 6px; border: 0; border-radius: 3px; min-height: 30px; }
 .climate-map .map-basemap { top: 70px; right: 16px; bottom: auto; padding: 3px; border-radius: 5px; }
-.climate-map .map-basemap button { font-size: 10px; padding: 5px 8px; }
+.climate-map .map-basemap button { font-size: 11.5px; padding: 5px 8px; }
 .climate-map .map-zoom { top: auto; bottom: 65px; right: 16px; }
 .climate-map .map-zoom button { width: 34px; height: 34px; }
 .climate-map > .map-legend { display: none; }
 .climate-map-title { position: absolute; z-index: 450; top: 70px; left: 16px; pointer-events: none; color: white; text-shadow: 0 1px 4px #001d35; }
 .climate-map-title > span { font-size: 12px; font-weight: 650; }
-.climate-map-title small { display: block; margin-top: 3px; font-size: 9px; color: #ffffffc9; }
+.climate-map-title small { display: block; margin-top: 3px; font-size: 10.5px; color: #ffffffc9; }
 .climate-map-popup { position: absolute; z-index: 700; top: 115px; right: 86px; width: 325px; max-height: calc(100% - 155px); overflow: auto; background: white; box-shadow: 0 8px 36px #0c32413d; border: 1px solid #e2e9ed; border-radius: 9px; }
 .climate-map-popup > .selected-site { padding: 17px; }
-.climate-map-popup :is(p, dt, dd, .rank-note, .btn) { font-size: 11px; }
+.climate-map-popup :is(p, dt, dd, .rank-note, .btn) { font-size: 12.5px; }
 .climate-map-popup .selected-site h3 { font-size: 15px; }
 .climate-map-popup .region-solar-tabs { display: none; }
 .climate-map-popup .selected-site-facts { gap: 7px; }
 .facility-popup { padding: 17px; }
 .facility-popup > header { display: flex; align-items: start; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
-.facility-popup header span { color: #0875b0; font-size: 10px; font-weight: 600; }
+.facility-popup header span { color: #0875b0; font-size: 11.5px; font-weight: 600; }
 .facility-popup h3 { font-size: 15px; margin-top: 4px; color: #254b63; }
-.facility-facts { margin: 0 0 15px; font-size: 10px; border: 1px solid #dce6ec; }
+.facility-facts { margin: 0 0 15px; font-size: 11.5px; border: 1px solid #dce6ec; }
 .facility-facts > div { display: grid; grid-template-columns: 75px minmax(0, 1fr); border-bottom: 1px solid #e4ecf2; }
 .facility-facts > div:last-child { border: 0; }
 .facility-facts dt { padding: 8px; margin: 0; color: #207cae; background: #f2f8fc; }
@@ -3779,44 +3780,44 @@ strong.negative {
 .climate-candidate-pin { min-width: 0; max-width: none; bottom: auto; outline: none !important; }
 .climate-candidate-pin::after { display: none; }
 .climate-regulation-intro { padding: 24px 20px; }
-.climate-regulation-intro > span { font-size: 9px; color: #80a0b5; letter-spacing: 1.6px; }
+.climate-regulation-intro > span { font-size: 10.5px; color: #80a0b5; letter-spacing: 1.6px; }
 .climate-regulation-intro h3 { margin: 8px 0 18px; color: #0872a9; font-size: 18px; }
-.climate-regulation-intro p, .climate-regulation-intro li, .climate-regulation-intro small { font-size: 11px; color: #7a929f; line-height: 1.9; }
+.climate-regulation-intro p, .climate-regulation-intro li, .climate-regulation-intro small { font-size: 12.5px; color: #7a929f; line-height: 1.9; }
 .climate-regulation-intro ol { margin: 20px 0; padding-left: 17px; }
 .climate-mobile-toggle { display: none; }
 @media (max-width: 1200px) and (min-width: 761px) {
   .climate-site-step { grid-template-columns: 200px minmax(0, 1fr); }
-  .climate-map .map-body { grid-template-columns: 235px minmax(0, 1fr) !important; }
-  .climate-map > .map-toolbar, .climate-map > .map-feature-status { left: 248px; }
+  .climate-map .map-body { grid-template-columns: min(var(--summary-width, 235px), 45vw) minmax(0, 1fr) !important; }
+  .climate-map > .map-toolbar, .climate-map > .map-feature-status { left: calc(min(var(--summary-width, 235px), 45vw) + 13px); }
   .climate-map .map-toolbar-actions { display: none; }
   .climate-map .map-search { max-width: 290px; }
-  .app:has(.climate-map) .topbar-meta { display: none; }
+  .app.climate-layout .topbar-meta { display: none; }
 }
 @media (max-width: 760px) {
-  .app:has(.climate-map) { display: block; height: auto; min-height: 100dvh; overflow: visible; }
-  .app:has(.climate-map) .sidebar { height: 52px; position: relative; display: flex; flex-direction: row; padding: 7px 12px; align-items: center; overflow: hidden; border-bottom: 1px solid var(--line); }
-  .app:has(.climate-map) .brand { flex: 0 0 36px; height: 36px; margin: 0; }
-  .app:has(.climate-map) .brand img { height: 36px; width: 180px; }
-  .app:has(.climate-map) .nav { flex: 1; display: flex; overflow-x: auto; height: 40px; }
-  .app:has(.climate-map) .nav-group { display: flex; flex: 0 0 auto; padding: 0; border: 0; }
-  .app:has(.climate-map) .nav button { flex-direction: row; gap: 5px; padding: 6px 10px; white-space: nowrap; }
-  .app:has(.climate-map) .nav button svg { width: 14px; height: 14px; }
-  .app:has(.climate-map) .nav-label { max-width: none; font-size: 10px; }
-  .app:has(.climate-map) .main { height: auto; overflow: visible; }
-  .app:has(.climate-map) .topbar { padding: 7px 12px; height: 50px; flex-basis: 50px; flex-wrap: nowrap; gap: 6px; z-index: 750; }
-  .app:has(.climate-map) .project-switch { flex: 1; min-width: 0; }
-  .app:has(.climate-map) .project-switch > span, .app:has(.climate-map) .topbar-meta { display: none; }
-  .app:has(.climate-map) .project-switch select { min-width: 0; width: 100%; font-size: 10px; min-height: 30px; }
-  .app:has(.climate-map) .topbar .btn { min-height: 30px; padding: 0 7px; font-size: 10px; }
-  .app:has(.climate-map) .topbar .dropdown { display: none; }
+  .app.climate-layout { display: block; height: auto; min-height: 100dvh; overflow: visible; }
+  .app.climate-layout .sidebar { height: 52px; position: relative; display: flex; flex-direction: row; padding: 7px 12px; align-items: center; overflow: hidden; border-bottom: 1px solid var(--line); }
+  .app.climate-layout .brand { flex: 0 0 36px; height: 36px; margin: 0; }
+  .app.climate-layout .brand img { height: 36px; width: 180px; }
+  .app.climate-layout .nav { flex: 1; display: flex; overflow-x: auto; height: 40px; }
+  .app.climate-layout .nav-group { display: flex; flex: 0 0 auto; padding: 0; border: 0; }
+  .app.climate-layout .nav button { flex-direction: row; gap: 5px; padding: 6px 10px; white-space: nowrap; }
+  .app.climate-layout .nav button svg { width: 14px; height: 14px; }
+  .app.climate-layout .nav-label { max-width: none; font-size: 11.5px; }
+  .app.climate-layout .main { height: auto; overflow: visible; }
+  .app.climate-layout .topbar { padding: 7px 12px; height: 50px; flex-basis: 50px; flex-wrap: nowrap; gap: 6px; z-index: 750; }
+  .app.climate-layout .project-switch { flex: 1; min-width: 0; }
+  .app.climate-layout .project-switch > span, .app.climate-layout .topbar-meta { display: none; }
+  .app.climate-layout .project-switch select { min-width: 0; width: 100%; font-size: 11.5px; min-height: 30px; }
+  .app.climate-layout .topbar .btn { min-height: 30px; padding: 0 7px; font-size: 11.5px; }
+  .app.climate-layout .topbar .dropdown { display: none; }
   .map-workspace > .stepper { order: 2; flex-basis: 42px; min-height: 42px; padding: 6px; position: sticky; bottom: 0; z-index: 800; }
   .map-workspace > .stepper .label { display: none; }
   .climate-site-step { display: flex; flex-direction: column; height: auto; gap: 0; }
   .climate-controls { height: auto; min-height: 0; padding: 0 12px 8px; border-right: 0; overflow: visible; gap: 8px; }
-  .climate-mobile-toggle { display: block; padding: 8px 0; color: #6b8597; font-size: 10px; text-align: left; }
+  .climate-mobile-toggle { display: block; padding: 8px 0; color: #6b8597; font-size: 11.5px; text-align: left; }
   .climate-controls:not(.controls-open) > :not(.climate-mobile-toggle):not(.climate-sections) { display: none; }
   .climate-sections { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 0; margin: 0; border: 0; }
-  .climate-sections button { justify-content: center; gap: 5px; padding: 9px 4px; font-size: 10px; }
+  .climate-sections button { justify-content: center; gap: 5px; padding: 9px 4px; font-size: 11.5px; }
   .climate-sections button > svg { width: 14px; height: 14px; }
   .climate-sections button > svg:last-child { display: none; }
   .climate-controls.controls-open .climate-layer-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 0 15px; }
@@ -3830,9 +3831,9 @@ strong.negative {
   .climate-map > .map-toolbar { top: 12px; left: 12px; right: 12px; }
   .climate-map .map-search { max-width: calc(100% - 5px); width: 100%; }
   .climate-map .map-toolbar-actions { display: none; }
-  .climate-map > .map-feature-status { top: max(calc(58dvh - 30px), 340px); bottom: auto; left: 12px; right: 55px; max-height: 24px; overflow: hidden; font-size: 8px; padding: 4px 6px; }
+  .climate-map > .map-feature-status { top: max(calc(58dvh - 30px), 340px); bottom: auto; left: 12px; right: 55px; max-height: 24px; overflow: hidden; font-size: 9.5px; padding: 4px 6px; }
   .climate-map > .map-modes { top: 113px; right: 10px; }
-  .climate-map > .map-modes button { font-size: 8px; padding: 6px 3px; }
+  .climate-map > .map-modes button { font-size: 9.5px; padding: 6px 3px; }
   .climate-map .map-basemap { top: 64px; right: 10px; }
   .climate-map .map-zoom { bottom: 45px; right: 10px; }
   .climate-map-popup { top: 103px; right: 57px; width: calc(100% - 74px); max-height: calc(100% - 140px); }
@@ -3840,3 +3841,158 @@ strong.negative {
   .solar-month-chart { max-width: 440px; margin: 20px auto; }
 }
 
+
+/* ③ 팀 실측 보정식 설명 */
+.team-model {
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #f9fafb;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.team-model p {
+  margin: 0 0 6px;
+}
+.team-model ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.team-model small {
+  color: #6b7280;
+}
+
+/* 1400px 이하의 일반 후보지 화면 규칙(.site-primary-map { grid-row: 1 })이 지도 작업공간에도
+   적용되면 지도가 왼쪽 좁은 칸(200~224px)으로 밀려 보이지 않는다. 지도 화면은 칸 위치를 고정한다. */
+@media (min-width: 761px) {
+  .climate-site-step > .climate-controls { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; align-items: stretch; }
+  .climate-site-step > .site-primary-map { grid-column: 2; grid-row: 1; }
+}
+
+/* 경계 그리기 안내·저장 버튼: 상단 검색창과 겹치지 않도록 지도 왼쪽 아래에, 좁으면 줄바꿈 */
+.climate-map .map-hint {
+  top: auto;
+  bottom: 52px;
+  left: 16px;
+  right: 70px;
+  transform: none;
+  width: auto;
+  max-width: 560px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.climate-map .map-hint span { flex: 1 1 200px; }
+.climate-map .map-hint .btn { min-height: 30px; font-size: 12.5px; }
+/* 상단 검색·도구 줄이 좁으면 두 줄로 */
+.climate-map > .map-toolbar { flex-wrap: wrap; row-gap: 6px; }
+.climate-map .map-search { min-width: 200px; }
+/* 선택 결과 안내 문구가 패널 가장자리에 붙지 않게 */
+.climate-summary .selected-site-warning { padding: 0 17px 16px; }
+
+/* 입지 1차 판정 */
+.siting-review { display: grid; gap: 8px; padding-bottom: 14px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.siting-review h5 { margin: 8px 0 3px; font-size: 12.5px; color: #4b6475; }
+.siting-review ul { margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.7; }
+.siting-overall { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; padding: 10px; border-radius: 8px; background: #f3f6f8; }
+.siting-overall small { grid-column: 1 / -1; color: #6b7f8d; font-size: 11.5px; }
+.siting-overall strong { font-size: 13px; }
+.siting-disclaimer { font-size: 11.5px; color: #8a5a00; background: #fff8e6; border: 1px solid #f3dfae; border-radius: 6px; padding: 7px 9px; line-height: 1.6; }
+.siting-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.siting-items > li { border: 1px solid #e3e9ee; border-radius: 7px; padding: 6px 8px; background: white; font-size: 12.5px; }
+.siting-items summary { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.siting-items p { margin: 6px 0 0; line-height: 1.6; color: #36505f; }
+.grade-chip { display: inline-block; min-width: 58px; text-align: center; padding: 2px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .3px; color: white; background: #94a3b8; }
+.grade-BLOCK .grade-chip { background: #dc2626; }
+.grade-COND .grade-chip { background: #ea580c; }
+.grade-CONSULT .grade-chip { background: #d97706; }
+.grade-CHECK .grade-chip { background: #2563eb; }
+.grade-PASS .grade-chip { background: #16a34a; }
+.grade-INFO .grade-chip { background: #64748b; }
+.siting-basis li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.link-button { border: 0; background: none; padding: 0; color: #0a6fb0; font-size: 11.5px; cursor: pointer; text-decoration: underline; min-height: 0; }
+.law-text { flex-basis: 100%; white-space: pre-wrap; font-size: 11.5px; line-height: 1.6; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 5px; padding: 6px; max-height: 220px; overflow: auto; margin: 4px 0; font-family: inherit; }
+.climate-siting { padding: 18px 16px; }
+.climate-siting .siting-review { border-bottom: 0; }
+
+/* 잠긴 단계는 눌러도 이동하지 않고 안내만 보여 준다 */
+.stepper li.locked button { cursor: not-allowed; opacity: .55; }
+.stepper-hint { margin: 6px 16px 0; padding: 8px 12px; border-radius: 8px; background: #eef6fc; color: #0b5c8e; font-size: 12px; }
+.design-default-hint { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: #f3f8f4; color: #2f6b3f; font-size: 12px; }
+
+/* 토지이용계획 (VWorld) 줄별 판정 */
+.land-use { margin: 8px 0; border: 1px solid #e3e9ee; border-radius: 7px; padding: 6px 8px; background: white; font-size: 12.5px; }
+.land-use > summary { cursor: pointer; font-weight: 600; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.land-use-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.land-use-table th, .land-use-table td { border-bottom: 1px solid #eef2f5; padding: 4px; text-align: left; vertical-align: top; }
+.land-use-table th { color: #5b6b78; font-weight: 600; }
+
+/* 선택 위치 기상 (농진청 관측지점) */
+.point-weather { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e3e9ee; }
+.point-weather h4 { margin: 0 0 4px; font-size: 13px; }
+.weather-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.weather-table th, .weather-table td { border-bottom: 1px solid #eef2f5; padding: 3px 4px; text-align: right; white-space: nowrap; }
+.weather-table th:first-child, .weather-table td:first-child { text-align: left; }
+.point-weather-notes { margin: 6px 0 0; padding-left: 16px; font-size: 12.5px; color: #5b6b78; }
+
+/* 지도 왼쪽 요약 패널의 선택 위치 기상: 위 칸들과 같은 좌우 여백, 항목 사이 간격을 넉넉히, 표는 패널 안에서 가로로 넘긴다 */
+.climate-summary .point-weather { margin: 0; padding: 20px 18px 24px; min-width: 0; display: grid; gap: 12px; border-top: 1px solid #e3e9ee; }
+.climate-summary .point-weather > * { margin: 0; }
+.climate-summary .point-weather h4 { font-size: 14px; color: #3e5c70; }
+.climate-summary .point-weather h4 + .rank-note { margin-top: -6px; }
+.climate-summary .point-weather .selected-site-metrics { margin: 0; padding: 16px 2px; gap: 16px 12px; }
+.climate-summary .point-weather details.detail { margin: 0; padding: 10px 12px; border-radius: 8px; }
+.climate-summary .point-weather details.detail summary { font-size: 13px; }
+.climate-summary .point-weather details.detail[open] summary { margin-bottom: 8px; }
+.climate-summary .point-weather .table-scroll { max-width: 100%; overflow-x: auto; }
+.climate-summary .point-weather .weather-table { font-size: 11.5px; }
+.climate-summary .point-weather .weather-table th, .climate-summary .point-weather .weather-table td { padding: 5px 6px; }
+.climate-summary .point-weather-notes { padding-left: 18px; font-size: 12px; color: #4f6575; line-height: 1.7; overflow-wrap: anywhere; display: grid; gap: 6px; }
+.climate-summary .point-weather .rank-note { line-height: 1.7; overflow-wrap: anywhere; }
+
+/* 경계 그리기: 꼬인 경계 등 저장할 수 없는 이유 */
+.map-draw-error {
+  color: #b42318;
+  font-weight: 600;
+  max-width: 420px;
+  line-height: 1.4;
+}
+
+/* 입지 1차 판정: 설비용량(허가권자 안내용) */
+.siting-capacity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 6px 0 10px;
+  font-size: 13px;
+}
+.siting-capacity input {
+  width: 90px;
+  margin: 0 4px;
+  padding: 4px 6px;
+}
+.siting-capacity small {
+  color: #4f6575;
+}
+
+/* 왼쪽 패널 폭 조절 손잡이 */
+.summary-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 600;
+  cursor: col-resize;
+  touch-action: none;
+}
+.summary-resizer:hover,
+.summary-resizer:active {
+  background: rgba(9, 110, 170, 0.25);
+}
+@media (max-width: 800px) {
+  .summary-resizer { display: none; }
+}
+
+/* 입지 판정: 미판정(데이터 미연결·호출 실패) — 회색 점선, 종합 판정에서 제외 */
+.grade-UNJUDGED .grade-chip { background: transparent; color: #64748b; border: 1px dashed #94a3b8; }

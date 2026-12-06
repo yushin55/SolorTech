@@ -29,6 +29,16 @@ const objects = [
 ] as const;
 const response = (value: unknown) => new Response(JSON.stringify(value));
 const regionalLocation = { status: "available", location: { district: "수원시 팔달구", administrative: "인계동", legal: "인계동" } };
+const weatherMonth = { temp: 12, temp_max: 17, temp_min: 7, humidity: 70, wind: 1.2, precip: 100, solar: 118, sunshine: 200 };
+const pointWeather = {
+  station: { id: "441707D001", name: "수원시 서둔동", province: "경기도", latitude: 37.27, longitude: 126.99, altitude_m: 34,
+    distance_km: 3.4, first_day: "2013-03-22", last_day: "2026-11-29",
+    annual: { ...weatherMonth, temp: 13.4, precip: 1154.7, solar: 1425.6, sunshine: 2491.2 },
+    normals: Array.from({ length: 12 }, (_, i) => ({ ...weatherMonth, month: i + 1 })),
+    recent: [{ ...weatherMonth, month: "2026-10" }] },
+  nearby: [{ id: "x", name: "화성시 장안면", province: "경기도", distance_km: 18.2 }],
+  source: "농촌진흥청 농업기상정보서비스", collected: "2026-11-30", notes: ["관측 원본입니다."],
+};
 function mockApi(rows: readonly unknown[] = []) {
   const fetch = vi.fn(async (url: string) => response(url.includes("regulations/catalog") ? { configured: false, layers: [], notice: "미연결" }
     : url.endsWith("/plants") ? { plants: [] }
@@ -37,6 +47,7 @@ function mockApi(rows: readonly unknown[] = []) {
       annual_kwh: 124000, module_count: 224, references: [], capacity_basis: "경계 면적 기준", notice: "등록 운영실적 기반 예비 추정" }
     : url.includes("/roofprints?") ? { results: [], attribution: "Overture" }
     : url.includes("/map-features?") ? { results: rows, total: rows.length, attribution: "OSM", warning: null }
+    : url.includes("/weather/point?") ? pointWeather
     : url.includes("/guideline/site?") ? { province: "경기도", nearest_city: "수원", optimal_tilt: 31, weather_station: { name: "수원", distance_km: 2.5 } }
     : url.includes("/solar-region/location?") ? regionalLocation
     : url.includes("/solar-region?") ? { ...regionalLocation, source_url: "https://climate.gg.go.kr/ips/engy/solar-adoption",
@@ -123,6 +134,23 @@ describe("selectable map objects", () => {
     const { feature_type, ...body } = object;
     expect(onContinueSite).toHaveBeenCalledWith(body, feature_type === "water" ? "floating" : feature_type, undefined);
   });
+  it("falls back to the clicked point when the boundary server is too slow", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetch = mockApi();
+      fetch.mockImplementation((url: string) => url.includes("/identify?")
+        ? new Promise(() => undefined)  // 공용 서버가 응답하지 않음
+        : Promise.resolve(response(url.includes("/map-features?") ? { results: [], total: 0, attribution: "OSM", warning: null }
+          : url.includes("regulations/catalog") ? { configured: false, layers: [], notice: "미연결" }
+          : { province: "경기도", nearest_city: "수원", optimal_tilt: 31 })));
+      const { map } = renderMap();
+      act(() => { map.fire("click", { latlng: L.latLng(37.27, 127.03) }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(12500); });
+      expect(await screen.findByText(/지도 경계 자료 서버가 느려 클릭한 지점으로 선택했습니다/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("shows building facts and completed predictions alongside the selected roof", async () => {
     mockApi(objects);
     const { container, props, rerender, onContinueSite } = renderMap();
@@ -158,9 +186,13 @@ describe("selectable map objects", () => {
   it("opens regional statistics for a point without a mapped object", async () => {
     const { map, onContinueSite } = renderMap();
     act(() => { map.fire("click", { latlng: L.latLng(37.25, 127) }); });
-    await screen.findByRole("heading", { name: "수원시 팔달구 인계동", level: 3 });
-    expect(await screen.findByRole("table")).toBeTruthy();
+    await screen.findByRole("heading", { name: "수원시 팔달구 인계동", level: 3 }, { timeout: 12000 });
+    expect(await screen.findByRole("table", {}, { timeout: 12000 })).toBeTruthy();
     expect(screen.getAllByText("8,819.17 GWh").length).toBeGreaterThan(0);
+    const weather = await screen.findByRole("region", { name: "선택 위치 기상" }, { timeout: 12000 });
+    expect(within(weather).getByText("수원시 서둔동")).toBeTruthy();
+    expect(within(weather).getByText("1,426")).toBeTruthy();
+    expect(within(weather).getByText("월별 평년값")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "발전현황", exact: true }));
     expect(screen.getByText("9.06 GWh")).toBeTruthy();
     expect(screen.getByText("3.96 ha")).toBeTruthy();
@@ -267,12 +299,15 @@ describe("climate-style map workspace", () => {
   it("opens an installed facility popup and changes views without recreating the map", async () => {
     const fetch = mockApi();
     const fallback = fetch.getMockImplementation()!;
-    const asset = { id: "asset1", name: "등록 옥상 발전소", latitude: 37.25, longitude: 127, capacity_kw: 42, site_type_raw: "건축물", address: "등록 주소" };
-    fetch.mockImplementation(async (url) => url.endsWith("/solartech/assets") ? response({ assets: [asset] }) : fallback(url));
+    const plant = { id: "kw1", name: "K-water 정수장", latitude: 37.25, longitude: 127, capacity_kw: 42, type: "plant", address: "등록 주소" };
+    fetch.mockImplementation(async (url) => url.endsWith("/plants") ? response({ plants: [plant] }) : fallback(url));
     const regulationContainer = document.createElement("div");
     document.body.append(regulationContainer);
     const onPickPlant = vi.fn(async () => {});
     const { container, map, props, rerender, unmount } = renderMap({ climateMode: "generation", regulationContainer, onPickPlant });
+    // 기존 발전소(K-water)는 기본으로 꺼져 있고, 등록 설비정보 토글은 없다.
+    expect(screen.queryByText("등록 설비정보")).toBeNull();
+    fireEvent.click(await screen.findByRole("checkbox", { name: /K-water 운영시설/ }));
     await waitFor(() => expect(container.querySelector(".climate-facility-pin")).toBeTruthy());
     expect(container.querySelectorAll(".climate-summary")).toHaveLength(1);
     fireEvent.click(container.querySelector(".climate-facility-pin")!);
@@ -293,12 +328,19 @@ describe("climate-style map workspace", () => {
 });
 
 describe("Leaflet runtime and geometry editing", () => {
-  it("opens satellite imagery, keeps OSM available, and selects colored candidate SVGs", async () => {
-    const { container, onSelectCandidate } = renderMap();
+  it("opens the street map, switches to imagery when zoomed in, keeps a manual choice, and selects colored candidate SVGs", async () => {
+    const { container, map, onSelectCandidate } = renderMap();
+    const tileSrc = () => (container.querySelector("img.leaflet-tile") as HTMLImageElement).src;
     await waitFor(() => expect(container.querySelectorAll("img.leaflet-tile").length).toBeGreaterThan(0));
-    expect((container.querySelector("img.leaflet-tile") as HTMLImageElement).src).toContain("World_Imagery");
+    if (map.getZoom() < 17) {
+      expect(tileSrc()).toMatch(/^https:\/\/tile\.openstreetmap\.org\//);
+      act(() => { map.setZoom(17, { animate: false }); });
+    }
+    await waitFor(() => expect(tileSrc()).toContain("World_Imagery"));
     fireEvent.click(screen.getByRole("button", { name: "일반" }));
-    await waitFor(() => expect((container.querySelector("img.leaflet-tile") as HTMLImageElement).src).toMatch(/^https:\/\/tile\.openstreetmap\.org\//));
+    await waitFor(() => expect(tileSrc()).toMatch(/^https:\/\/tile\.openstreetmap\.org\//));
+    act(() => { map.setZoom(18, { animate: false }); });
+    expect(screen.getByRole("button", { name: "일반" }).getAttribute("aria-pressed")).toBe("true");
     expect(container.querySelectorAll(`path[fill="${gradeInfo.recommended.color}"]`).length).toBe(1);
     fireEvent.click(container.querySelector(".site-pin")!);
     expect(onSelectCandidate).toHaveBeenCalledWith("c1");
@@ -320,6 +362,31 @@ describe("Leaflet runtime and geometry editing", () => {
     expect(fly).toHaveBeenCalledWith([[37.18, 126.9], [37.36, 127.12]], expect.objectContaining({ maxZoom: 13 }));
     fireEvent.click(screen.getByRole("button", { name: "현재 지도 중심에 후보지 추가" }));
     expect(onAddCandidate).toHaveBeenCalledWith({ latitude: map.getCenter().lat, longitude: map.getCenter().lng });
+  });
+  it("shows the edit tools before any candidate and turns a drawn boundary into a new candidate", async () => {
+    const { map, onAddCandidate, onUpdate } = renderMap({ candidate: null, selectedDesignId: null });
+    const toolbar = screen.getByRole("toolbar", { name: "지도 편집 도구" });
+    expect(within(toolbar).getByRole("button", { name: "후보 경계 그리기" }).hasAttribute("disabled")).toBe(false);
+    expect(within(toolbar).getByRole("button", { name: "제외 구역 그리기" }).hasAttribute("disabled")).toBe(true);
+    expect(within(toolbar).getByRole("button", { name: "전력 연결점 지정" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(within(toolbar).getByRole("button", { name: "후보 경계 그리기" }));
+    act(() => {
+      map.fire("click", { latlng: L.latLng(37.25, 127.01) });
+      map.fire("click", { latlng: L.latLng(37.26, 127.02) });
+      map.fire("click", { latlng: L.latLng(37.27, 127.01) });
+    });
+    // 후보지가 없어도 그리는 중인 경계(점선·꼭짓점)가 지도에 보여야 한다.
+    const drawn: L.Layer[] = [];
+    map.eachLayer((layer) => { if ((layer instanceof L.Marker && layer.dragging) || (layer instanceof L.Polyline && !(layer instanceof L.Polygon))) drawn.push(layer); });
+    // 꼭짓점은 저장 전에도 끌어서 옮길 수 있는 마커다.
+    expect(drawn.filter((layer) => layer instanceof L.Marker && layer.options.draggable)).toHaveLength(3);
+    expect(drawn.some((layer) => layer instanceof L.Polyline && (layer as L.Polyline).options.dashArray === "8 5" && layer.options.pane === "drawing")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "경계 저장 (3)" }));
+    await waitFor(() => expect(onAddCandidate).toHaveBeenCalledTimes(1));
+    expect(onAddCandidate).toHaveBeenCalledWith({
+      latitude: (37.25 + 37.26 + 37.27) / 3, longitude: (127.01 + 127.02 + 127.01) / 3,
+      geometry: { type: "Polygon", coordinates: [[[127.01, 37.25], [127.02, 37.26], [127.01, 37.27], [127.01, 37.25]]] } });
+    expect(onUpdate).not.toHaveBeenCalled();
   });
   it("closes drawn polygons and saves longitude before latitude without identifying an object", async () => {
     const { map, onUpdate } = renderMap();

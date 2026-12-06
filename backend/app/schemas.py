@@ -120,7 +120,7 @@ class Equipment(StrictModel):
     inverter_efficiency: float = Field(default=0.96, ge=.5, le=1)
     system_loss_pct: float = Field(default=14, ge=0, lt=100)
     shading_loss_pct: float = Field(default=0, ge=0, lt=100)
-    energy_basis: Literal["calibrated", "physics"] = "calibrated"
+    energy_basis: Literal["v8", "team", "calibrated", "physics"] = "v8"
 
 
 class SolarEstimateRequest(StrictModel):
@@ -201,3 +201,14 @@ def defaults(site_type=None):
     if site_type != "floating":
         values["costs"].update(float_per_kw=0, mooring_per_kw=0)
     return values
+
+
+class SitingReviewRequest(StrictModel):
+    name: str = Field(default="선택 부지", max_length=200)
+    latitude: float = Field(ge=33, le=39)
+    longitude: float = Field(ge=124, le=132)
+    geometry: Polygon | None = None
+    site_type: SiteType = "floating"
+    capacity_kw: float | None = Field(default=None, gt=0, le=10000000)
+    water_depth_m: float | None = Field(default=None, ge=0, le=1000)
+    ownership: Literal["private", "community", "self_use", "public"] = "private"

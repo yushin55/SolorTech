@@ -1,6 +1,8 @@
 {
+  "regions": ["icn1"],
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://soomyeon-api.onrender.com/api/:path*" },
+    { "source": "/api/vworld-relay", "destination": "/api/vworld-relay" },
+    { "source": "/api/:path*", "destination": "https://solartech-api-529615125841.asia-northeast3.run.app/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

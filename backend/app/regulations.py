@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 from shapely.geometry import Point, box, mapping, shape
 
+from . import memory
 from .waterbodies import _validate_bbox
 
 URL = "https://climate.gg.go.kr/ols/api/geoserver/wfs"
@@ -43,6 +44,7 @@ LAYERS = [
 _cache = OrderedDict()
 _lock = threading.Lock()
 LIMIT = 1000
+memory.on_pressure(_cache.clear)
 
 
 def catalog():
@@ -96,7 +98,7 @@ def _fetch(layer, bounds):
         if complete:
             with _lock:
                 _cache[cache_key] = (time.monotonic(), result)
-                while len(_cache) > 128:
+                while len(_cache) > 32:
                     _cache.popitem(last=False)
         return copy.deepcopy(result)
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):

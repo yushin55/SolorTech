@@ -6,16 +6,19 @@ reanalysis weather and, when a calibration exists, corrects it with the model
 validated on K-water operating records.
 """
 
+import logging
 import math
 
 import pvlib
 
-from .. import calibration, energy_cache, kma, stations, weather
+from .. import calibration, energy_cache, kma, stations, team_model, team_v8, weather
 from . import catalog, guideline, siting
 from .common import ENGINE_VERSION, integer, number
 from .energy import long_term_energy, orientation_poa
 from .finance import calculate_finance
 from .geometry import calculate_layout, connection_distance
+
+log = logging.getLogger(__name__)
 
 
 def _layout(candidate, equipment, pitch):
@@ -139,7 +142,7 @@ def _costs(equipment, costs, dc_kw, inverter, distance, floating):
         items.append(("structure", "구조물(지상·건축물·침전지)", dc_kw * structure, "DC kW × 단가", "사용자 견적 가정"))
     items += [
         ("electrical", "전기공사·기타 자재", dc_kw * number(costs, "electrical_per_kw", minimum=0), "DC kW × 단가", "사용자 견적 가정"),
-        ("cable", "수중·연계 케이블", distance * number(costs, "cable_per_m", minimum=0), f"{distance:,.0f} m × 단가", "한전 접속점 연계거리 (부록 2.5)"),
+        ("cable", "수중·연계 케이블" if floating else "연계 케이블", distance * number(costs, "cable_per_m", minimum=0), f"{distance:,.0f} m × 단가", "한전 접속점 연계거리 (부록 2.5)"),
         ("civil", "토목공사", number(costs, "civil", minimum=0), "총액", "사용자 견적 가정"),
         ("design", "설계·인허가", number(costs, "design_permitting", minimum=0), "총액", "사용자 견적 가정"),
         ("grid", "계통연계(한전 공사비)", number(costs, "grid_connection", minimum=0), "총액", "사용자 견적 가정"),
@@ -186,7 +189,13 @@ def run_analysis(snapshot):
     warnings += site_warnings
     module_spec = catalog.MODULES.get(equipment.get("module_preset"))
     if module_spec:
-        warnings += [equipment["electrical_source"], "선택 모듈의 무게·허용하중·수상 적용성은 제공 표에서 미확인입니다."]
+        if module_spec.get("missing_electrical"):
+            warnings.append(equipment["electrical_source"])
+        warnings += module_spec.get("warnings", [])
+        if floating and module_spec.get("floating") == "unsuitable":
+            warnings.append(f"{module_spec['series']}는 수상용이 아닌 일반(지상·지붕)용 모듈입니다. {module_spec.get('floating_note', '')}".strip())
+        elif floating and module_spec.get("floating") == "unconfirmed":
+            warnings.append(f"{module_spec['series']} 수상 적용성: {module_spec.get('floating_note', '제조사 확인 필요')}")
     equipment["albedo"] = .06 if floating else .2
 
     # ② 부지면적·기자재 → 설치 용량
@@ -199,6 +208,10 @@ def run_analysis(snapshot):
     inverter = guideline.inverter_design(dc_kw, equipment.get("inverter_configuration", "auto"),
                                          equipment.get("inverter_model"), strings["parallel"])
     equipment["ac_capacity_kw"] = inverter["ac_capacity_kw"]
+    if inverter["ac_capacity_kw"] and dc_kw / inverter["ac_capacity_kw"] < .5:
+        warnings.append(f"인버터 용량(AC {inverter['ac_capacity_kw']:,.0f} kW)이 모듈 용량(DC {dc_kw:,.1f} kW)보다 매우 큽니다. "
+                        "가이드라인 표 3-12의 최소 단위(100 kW) 때문이며, 소규모 설비는 실제 견적의 인버터 단가로 "
+                        "공사비를 바꿔 넣어야 사업성이 왜곡되지 않습니다.")
     _apply_quotes(equipment, costs, inverter)
     purpose = equipment.get("purpose", "sale")
     grid = guideline.grid_connection(dc_kw, purpose)
@@ -219,18 +232,56 @@ def run_analysis(snapshot):
     shading = number(equipment, "shading_loss_pct", default=0, minimum=0, maximum=99.9)
     if shading:
         _scale_energy(physics, calibrated, 1 - shading / 100)
-    use_calibrated = calibrated is not None and equipment.get("energy_basis", "calibrated") == "calibrated"
-    if equipment.get("energy_basis", "calibrated") == "calibrated" and calibrated is None:
-        warnings.append("운영실적 보정 모델이 없어 물리 모델 발전량을 사용했습니다 (scripts/build_calibration.py 실행 필요).")
+    # The team's daily correction formula on the same weather (팀 실측 보정식).
+    team = team_model.scaled(bundle.get("team"), dc_kw, 1 - shading / 100)
+    # 팀 v8 예측식: 기상청 관측소 기상으로 다음 달부터 12개월 (계산이 가벼워 캐시하지 않는다).
+    try:
+        v8 = None if asset_source else team_v8.forecast(
+            latitude, longitude, dc_kw, equipment["tilt"], equipment["azimuth"], equipment.get("seasonal_tilts"),
+            1 - shading / 100, snapshot.get("as_of"))
+    except (ValueError, KeyError) as exc:
+        log.warning("v8 forecast skipped: %s", exc)
+        v8 = None
+    requested_basis = equipment.get("energy_basis", "v8")
+    basis = requested_basis
+    if basis == "v8" and v8 is None:
+        warnings.append("팀 v8 예측식에 쓸 기상청 관측 자료가 없어 팀 실측 보정식(v1)을 사용했습니다.")
+        basis = "team"
+    if basis == "team" and team is None:
+        warnings.append("팀 실측 보정식에 필요한 강수 자료가 없어 운영실적 보정값(없으면 물리 모델)을 사용했습니다.")
+        basis = "calibrated"
+    if basis == "calibrated" and calibrated is None:
+        if requested_basis == "calibrated":
+            warnings.append("운영실적 보정 모델이 없어 물리 모델 발전량을 사용했습니다 (scripts/build_calibration.py 실행 필요).")
+        basis = "physics"
+    use_v8 = basis == "v8"
+    use_team = basis == "team"
+    use_calibrated = basis == "calibrated"
+    banded = team if use_team else calibrated if use_calibrated else None
+    v8_month = {row["month"]: row for row in v8["monthly"]} if v8 else {}
     monthly = []
     for index, row in enumerate(physics["monthly"]):
         item = {"month": row["month"], "physics_kwh": row["energy_kwh"], "poa_kwh_m2": row["poa_kwh_m2"],
                 "ghi_kwh_m2": row["ghi_kwh_m2"], "temp_air": row["temp_air"]}
         if calibrated:
             match = calibrated["monthly"][index]
-            item.update(calibrated_kwh=match["energy_kwh"], p10_kwh=match["p10_kwh"], p90_kwh=match["p90_kwh"],
-                        ratio=match["ratio"])
-        item["energy_kwh"] = item["calibrated_kwh"] if use_calibrated else item["physics_kwh"]
+            item.update(calibrated_kwh=match["energy_kwh"], ratio=match["ratio"])
+            if use_calibrated:
+                item.update(p10_kwh=match["p10_kwh"], p90_kwh=match["p90_kwh"])
+        if team:
+            match = team["monthly"][index]
+            item.update(team_kwh=match["energy_kwh"], precip_mm=match["precip_mm"])
+            if use_team:
+                item.update(p10_kwh=match["p10_kwh"], p90_kwh=match["p90_kwh"])
+        if v8:
+            match = v8_month[row["month"]]
+            item.update(v8_kwh=match["energy_kwh"], period=match["period"])
+            if use_v8:
+                # 하한 = 보수적(P90), 상한 = 낙관적(P10): 과거 같은 달 기상별 결과의 분포
+                item.update(p10_kwh=match["conservative_kwh"], p90_kwh=match["optimistic_kwh"],
+                            precip_mm=match["precip_mm"])
+        item["energy_kwh"] = (item["v8_kwh"] if use_v8 else item["team_kwh"] if use_team
+                              else item["calibrated_kwh"] if use_calibrated else item["physics_kwh"])
         monthly.append(item)
     annual = sum(row["energy_kwh"] for row in monthly)
     hours = 8760
@@ -245,8 +296,10 @@ def run_analysis(snapshot):
     economics = calculate_finance(annual, capex, operating, finance, purpose)
     stress = []
     cases = [(f"발전량 −{pct:g}%", 1 - pct / 100) for pct in finance.get("stress_pcts", [5, 10])]
-    if use_calibrated:
-        cases.insert(0, ("검증 하한 P10", calibrated["annual_p10_kwh"] / calibrated["annual_kwh"]))
+    if use_v8 and v8["annual_conservative_kwh"]:
+        cases.insert(0, ("보수적 예상 P90", v8["annual_conservative_kwh"] / v8["annual_kwh"]))
+    elif banded:
+        cases.insert(0, ("검증 하한 P10", banded["annual_p10_kwh"] / banded["annual_kwh"]))
     for label, factor in cases:
         case = calculate_finance(annual * factor, capex, operating, finance, purpose)
         stress.append({"label": label, "factor": factor, "annual_kwh": annual * factor, "bc": case["bc"],
@@ -265,13 +318,15 @@ def run_analysis(snapshot):
         "annual_kwh": annual, "specific_yield": annual / dc_kw,
         "capacity_factor_pct": annual / (dc_kw * hours) * 100,
         "daily_hours": annual / dc_kw / 365,
-        "energy_basis": "calibrated" if use_calibrated else "physics",
+        "energy_basis": basis,
         "monthly": monthly,
         "physics": {"annual_kwh": physics["annual_kwh"], "annual_by_year": physics["annual_by_year"],
                     "years": physics["years"]},
         "calibration": None if calibrated is None else {
             key: calibrated[key] for key in ("model", "model_label", "annual_kwh", "annual_p10_kwh", "annual_p90_kwh",
                                              "annual_by_year", "band_basis", "band_plants", "excluded_plant", "validation")},
+        "team_model": None if team is None else {key: value for key, value in team.items() if key != "monthly"},
+        "team_v8": v8,
         "steps": {
             "site": {**factors, "climate": kma.climate_check(latitude, longitude, monthly, physics["years"]),
                      "weather_station": nearby[0], "nearby_stations": nearby,
@@ -327,9 +382,12 @@ def run_analysis(snapshot):
         "필요 판매단가 = 유출 현재가치 ÷ 할인 판매전력량 (B/C = 1이 되는 단가). 입찰가 결정이 아닌 후보지 비교용입니다.",
         distance_basis,
     ]
-    if module_spec:
+    if module_spec and module_spec.get("missing_electrical"):
         assumptions.append(equipment["electrical_source"] + " · 계산 입력 " +
                            ", ".join(f"{key}={equipment[key]}" for key in module_spec["missing_electrical"]))
+    elif module_spec and module_spec.get("vmp_temp_coeff_estimated"):
+        assumptions.append(f"{module_spec['series']} Vmp 온도계수 {module_spec['vmp_temp_coeff_pct']} %/°C는 원문에 없어 "
+                           "'Pmax 계수 − Isc 계수'로 추정한 값입니다(스트링 최소 직렬 수 계산).")
     inverter_spec = catalog.INVERTERS.get(equipment.get("inverter_model"))
     if inverter_spec:
         assumptions.append(f"{inverter_spec['model']} 유로효율 미확인: 계산용 효율 {equipment['inverter_efficiency'] * 100:g}%는 사용자 입력 가정입니다. 인증서 97.61%와 구분합니다.")
@@ -337,6 +395,20 @@ def run_analysis(snapshot):
         assumptions.append(f"주변 장애물 음영 손실 {shading:g}%를 월별 발전량에 일괄 반영했습니다(사용자 입력 가정).")
     if use_calibrated:
         assumptions.append(f"발전량은 {calibrated['model_label']} 결과이며, 범위는 {calibrated['band_basis']}입니다.")
+    if use_v8:
+        c = v8["coefficients"]
+        assumptions.append(f"발전량은 {v8['model_label']}: {v8['formula']} (scale={c['scale']:.4f}, β0={c['beta0']:.4f}, "
+                           f"β1={c['beta1_per_hour']:.4f}, 흐린 날 가중치={c['cloudy_weight']}). "
+                           f"{v8['period']} 12개월 예측, 기상청 {v8['station']['name']} 관측소({v8['station']['distance_km']}km) "
+                           f"같은 달 과거 기상 평균. 12개월 합계를 1년차 발전량으로 재무 분석에 씁니다.")
+        assumptions.append(f"예상 범위: {v8['range_basis']}.")
+        assumptions += v8["limits"]
+    if use_team:
+        assumptions.append(f"발전량은 {team['model_label']}: {team['formula']} "
+                           f"(a={team['coefficients']['a']}, γ={team['coefficients']['gamma']}, "
+                           f"η={team['coefficients']['eta']}, β={team['coefficients']['beta']}). "
+                           f"범위는 {team['band_basis']}입니다.")
+        assumptions += team["limits"]
     if irradiance:
         where = (f"후보지에서 가장 가까운 일사계 관측소인 {irradiance_info['name']}({irradiance_info['stn']}, "
                  f"{irradiance_info['distance_km']:.1f} km)" if irradiance_info.get("mode") == "nearest"
@@ -429,7 +501,11 @@ def energy_bundle(equipment, latitude, longitude, years, irradiance, floating):
                                           equipment.get("albedo", .2))
         except Exception:
             orientation = None
-        return {"physics": physics, "reference": reference, "orientation": orientation}
+        try:  # needs hourly precipitation; older caches fall back to the other bases
+            team = team_model.per_kw(frame)
+        except Exception:
+            team = None
+        return {"physics": physics, "reference": reference, "orientation": orientation, "team": team}
 
     return energy_cache.get_or_compute(key, compute)
 

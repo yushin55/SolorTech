@@ -6,19 +6,24 @@ import io
 import json
 import logging
 import os
+import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
-from . import calibration, energy_cache, generation, kma, kwater, mapfeatures, regulations, roofprints, solar_regions, solartech, stations, weather
+from . import (calibration, energy_cache, generation, kma, kwater, landuse, lawapi, mapfeatures, memory, rda,
+               regulations, roofprints, siting_review, solar_regions, solartech, stations, vworld, waterbodies, weather)
 from . import chat_import
 from .engine import catalog, siting, guideline
 from .geocoding import search_places
@@ -26,7 +31,8 @@ from .legacy_data import readable
 from .seed import seed_candidates
 from .sitefinder import building_at, find_sites
 from .waterbodies import find_water_bodies
-from .schemas import CandidateCreate, DesignCreate, Equipment, ProjectCreate, ProjectPatch, SolarEstimateRequest, defaults
+from .schemas import (CandidateCreate, DesignCreate, Equipment, ProjectCreate, ProjectPatch, SitingReviewRequest,
+                      SolarEstimateRequest, defaults)
 from .store import create_repository
 from .support_chat import router as support_chat_router
 from .validation import MAX_BYTES, parse_timestamp, read_csv, validate_measurements
@@ -59,9 +65,10 @@ def find(repo, kind, identifier):
 
 
 def project_summary(repo, project):
-    candidates = [item for item in repo.list("candidates") if item["project_id"] == project["id"]]
-    designs = [item for item in repo.list("designs") if item["project_id"] == project["id"]]
-    runs = [item for item in repo.list("runs") if item["project_id"] == project["id"]]
+    # 개수·최근 상태만 필요하므로 본문(시간별 결과 등)은 읽지 않는다.
+    candidates = repo.list_meta("candidates", project_id=project["id"])
+    designs = repo.list_meta("designs", project_id=project["id"])
+    runs = repo.list_meta("runs", project_id=project["id"])
     latest = max(runs, key=lambda item: item["created_at"], default=None)
     return {**project, "candidate_count": len(candidates), "design_count": len(designs), "run_count": len(runs),
             "last_run_at": latest["created_at"] if latest else None, "last_run_status": latest["status"] if latest else None,
@@ -115,6 +122,23 @@ def migrate_v2(repo):
     repo.put("meta", {"id": "schema_v2", "created_at": now()})
 
 
+def migrate_v8_default(repo):
+    """팀이 v8 예측식을 쓰기로 정하기 전(기본값이 팀 v1이던 때) 만든 설계안을 한 번만 v8로 바꾼다.
+
+    운영실적 보정(calibrated)·물리 모델(physics)을 고른 설계안은 그대로 둔다. 바꾼 뒤에도
+    설계 조건에서 다시 팀 v1을 고를 수 있다.
+    """
+    if repo.get("meta", "v8_default"):
+        return
+    for design in repo.list("designs"):
+        equipment = design.get("equipment") or {}
+        if equipment.get("energy_basis") == "team":
+            design["equipment"] = {**equipment, "energy_basis": "v8"}
+            design["updated_at"] = now()
+            repo.put("designs", design)
+    repo.put("meta", {"id": "v8_default", "created_at": now()})
+
+
 def with_defaults(design):
     """Fill input fields added after a design was saved (e.g. PF 융자) with today's defaults for display."""
     base = defaults()
@@ -130,23 +154,20 @@ def touch(repo, project_id):
 
 def delete_run(repo, identifier):
     for kind in ("validation_uploads", "validation_processed"):
-        for item in repo.list(kind):
-            if item["run_id"] == identifier:
-                repo.delete(kind, item["id"])
+        for item in repo.list_meta(kind, run_id=identifier):
+            repo.delete(kind, item["id"])
     repo.delete("runs", identifier)
 
 
 def delete_design(repo, identifier):
-    for run in repo.list("runs"):
-        if run["design_id"] == identifier:
-            delete_run(repo, run["id"])
+    for run in repo.list_meta("runs", design_id=identifier):
+        delete_run(repo, run["id"])
     repo.delete("designs", identifier)
 
 
 def delete_candidate(repo, identifier):
-    for design in repo.list("designs"):
-        if design["candidate_id"] == identifier:
-            delete_design(repo, design["id"])
+    for design in repo.list_meta("designs", candidate_id=identifier):
+        delete_design(repo, design["id"])
     repo.delete("candidates", identifier)
 
 
@@ -194,6 +215,15 @@ def execute_run(repo, identifier, snapshot):
     try:
         from .engine import run_analysis
 
+        # Wait (up to ~1 minute) for memory from other requests to come back before
+        # a 30-year analysis; starting anyway could stop the whole instance.
+        for _ in range(20):
+            if memory.has_headroom(memory.LIMIT_MB - 80):
+                break
+            time.sleep(3)
+        else:
+            raise ValueError("서버가 다른 작업으로 바빠 분석을 시작하지 못했습니다. 잠시 후 다시 분석하세요.")
+
         result = run_analysis(copy.deepcopy(snapshot))
         json.dumps(result, allow_nan=False)
         run = repo.get("runs", identifier)
@@ -208,6 +238,8 @@ def execute_run(repo, identifier, snapshot):
             message = str(error) if isinstance(error, ValueError) else "분석 중 오류가 발생했습니다. 입력 조건과 서버 로그를 확인하세요."
             run.update(status="failed", error=message[:1500], updated_at=now(), completed_at=now())
             repo.put("runs", run)
+    finally:
+        memory.release()
 
 
 def create_app(repository=None, seed=None):
@@ -221,6 +253,7 @@ def create_app(repository=None, seed=None):
         shared = os.getenv("WEATHER_SHARED_CACHE", "auto").lower()
         if shared == "repository" or (shared == "auto" and type(repo).__name__.startswith("Firestore")):
             weather.configure_store(repo)
+            waterbodies.configure_store(repo)
         # One run peaks near 300 MB on a 30-year record; two at once can exceed a
         # 512 MB instance. Default to one worker; raise it on larger instances.
         workers = max(1, int(os.getenv("ANALYSIS_WORKERS", "1")))
@@ -230,7 +263,7 @@ def create_app(repository=None, seed=None):
         # older than the request timeout are treated as abandoned.
         stale_after = int(os.getenv("STALE_RUN_SECONDS", "900")) if os.getenv("RUN_MODE", "").lower() == "sync" else 0
         cutoff = datetime.now(timezone.utc).timestamp() - stale_after
-        for run in repo.list("runs"):
+        for run in repo.list("runs", status="running"):
             started = run.get("updated_at") or run.get("created_at")
             try:
                 fresh = stale_after and started and datetime.fromisoformat(started).timestamp() > cutoff
@@ -240,14 +273,25 @@ def create_app(repository=None, seed=None):
                 run.update(status="failed", error="서버 재시작으로 분석이 중단되었습니다. 다시 실행하세요.", updated_at=now())
                 repo.put("runs", run)
         migrate_v2(repo)
+        migrate_v8_default(repo)
         do_seed = seed if seed is not None else os.getenv("SEED_DEMO", "true").lower() == "true"
         if do_seed and not repo.get("meta", "kwater_seeded"):
             add_project(repo, {"name": "K-water 실적 기반 태양광 검토", "description": "OSM 수면 경계(예당저수지·탑정호)와 아산정수장 운영실적 재현 검토. 기상은 ERA5 재분석 관측 이력입니다.", "demo": True})
             repo.put("meta", {"id": "kwater_seeded", "created_at": now()})
+        # 멘토 피드백(11/17): 첫 화면은 K-water 예시가 아니라 빈 검토에서 시작한다.
+        if do_seed and not repo.get("meta", "start_seeded"):
+            add_project(repo, {"name": "새 태양광 검토", "start": True,
+                               "description": "지도에서 부지를 골라 설계 조건을 직접 입력하는 검토입니다."})
+            repo.put("meta", {"id": "start_seeded", "created_at": now()})
+        # v8 관측소 자료(약 17MB)를 첫 분석 전에 미리 읽어 둔다. 실패해도 첫 분석 때 다시 읽는다.
+        if os.getenv("PRELOAD_V8", "true").lower() == "true":
+            from . import team_v8
+            threading.Thread(target=team_v8.forecaster, name="v8-preload", daemon=True).start()
         yield
         app.state.executor.shutdown(wait=True)
         energy_cache.configure(None)
         weather.configure_store(None)
+        waterbodies.configure_store(None)
         if repository is None:
             repo.close()
 
@@ -294,7 +338,25 @@ def create_app(repository=None, seed=None):
         detail = [{key: item[key] for key in ("type", "loc", "msg") if key in item} for item in error.errors()]
         return JSONResponse(status_code=422, content={"detail": detail})
 
+    @app.middleware("http")
+    async def memory_guard(request, call_next):
+        path = request.url.path
+        before = memory.rss_mb()
+        # Listing runs is light; starting one (POST) or fetching map/site data is not.
+        heavy = memory.is_heavy(path) and not (request.method == "GET" and path.endswith("/runs"))
+        if heavy and not await run_in_threadpool(memory.has_headroom):
+            memory.report(request.method, path + " (거절)", before, memory.rss_mb())
+            return JSONResponse(status_code=503, content={"detail": memory.BUSY_MESSAGE}, headers={"Retry-After": "10"})
+        response = await call_next(request)
+        after = memory.rss_mb()
+        memory.report(request.method, path, before, after)
+        if heavy and after is not None and after >= memory.WARN_MB:
+            await run_in_threadpool(memory.release)
+        return response
+
     origins = os.getenv("CORS_ORIGINS", "http://localhost:5174,http://127.0.0.1:5174,http://localhost:5173,http://127.0.0.1:5173").split(",")
+    # 설비정보·발전실적 목록(약 1MB JSON) 같은 큰 응답을 압축해 보낸다(작은 응답은 그대로).
+    app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=5)
     app.add_middleware(CORSMiddleware, allow_origins=[item.strip() for item in origins],
                        allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type"])
 
@@ -306,7 +368,11 @@ def create_app(repository=None, seed=None):
                 "weather": weather.SOURCE, "weather_years": weather.long_term_years(),
                 "plants": len(kwater.load_registry()),
                 "calibration": result["selected_label"] if result else None,
-                "irradiance_correction": bool(((result or {}).get("weather_correction") or {}).get("applied"))}
+                "irradiance_correction": bool(((result or {}).get("weather_correction") or {}).get("applied")),
+                "memory_mb": round(memory.rss_mb() or 0), "memory_limit_mb": memory.LIMIT_MB,
+                # 메모리를 무엇이 차지하는지 운영 중에 보기 위한 캐시 개수
+                "caches": {"map_cells": len(waterbodies._cache), "weather_sites": len(weather._frames),
+                           "province_boundaries": solar_regions._boundaries.cache_info().currsize}}
 
     @app.get("/api/catalogs")
     def catalogs():
@@ -543,9 +609,9 @@ def create_app(repository=None, seed=None):
             raise HTTPException(404, "엑셀 발전소 정보를 찾을 수 없습니다.")
         # A repeated click must not create another candidate or overwrite edits.
         with repo.lock:
-            existing = next((c for c in repo.list("candidates") if c["project_id"] == identifier and c.get("solartech_asset_id") == asset_id), None)
+            existing = next(iter(repo.list("candidates", project_id=identifier, solartech_asset_id=asset_id)), None)
             if existing:
-                existing_design = next((d for d in repo.list("designs") if d["candidate_id"] == existing["id"]), None)
+                existing_design = next(iter(repo.list("designs", candidate_id=existing["id"])), None)
                 return {"candidate": existing, "design": existing_design, "already_imported": True}
             candidate_input, design_input = solartech.review_inputs(asset, payload, registry["source_file"])
             try:
@@ -586,6 +652,58 @@ def create_app(repository=None, seed=None):
             return regulations.check(payload.model_dump())
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
+
+    @app.post("/api/siting/review")
+    def siting_check(payload: SitingReviewRequest):
+        """입지 1차 판정(항목 1~12). 결과는 '1차 검토 결과'이며 허가 판단이 아니다."""
+        data = payload.model_dump()
+        try:
+            return siting_review.review(data, data["site_type"], data.get("capacity_kw"),
+                                        {"ownership": data.get("ownership")})
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.get("/api/weather/point")
+    def weather_at_point(latitude: float = Query(..., ge=33, le=39), longitude: float = Query(..., ge=124, le=132)):
+        """지도에서 누른 좌표의 기상정보: 가장 가까운 농진청 농업기상 관측지점의 평년값·최근 12개월."""
+        result = rda.at(latitude, longitude)
+        if result is None:
+            raise HTTPException(503, "농진청 관측지점 요약 자료가 없습니다 (scripts/build_rda_weather.py).")
+        return result
+
+    @app.get("/api/vworld/parcel")
+    def vworld_parcel(latitude: float = Query(..., ge=33, le=39), longitude: float = Query(..., ge=124, le=132)):
+        """지도에서 찍은 점의 필지(연속지적도)와 그 필지의 용도지역·지구 판정."""
+        if not vworld.configured():
+            raise HTTPException(503, "VWorld 인증키(VWORLD_API_KEY)가 설정되지 않았습니다.")
+        try:
+            parcel = vworld.parcel_at(latitude, longitude)
+            if parcel is None:
+                return {"parcel": None, "zones": [], "overall": None, "source": vworld.SOURCE}
+            judged = landuse.judge(vworld.land_use(parcel["pnu"]))
+        except vworld.VWorldError as error:
+            raise HTTPException(502, str(error)) from error
+        return {"parcel": vworld.public(parcel), **judged, "source": vworld.SOURCE}
+
+    @app.get("/api/ecology/status")
+    def ecology_status():
+        from . import ecology
+
+        return ecology.status()
+
+    @app.get("/api/vworld/status")
+    def vworld_status():
+        """VWorld 키가 이 서버에서 동작하는지 (해외 서버 접속 제한 확인용)."""
+        return vworld.status()
+
+    @app.get("/api/law/status")
+    def law_status():
+        """등록해야 할 서버 IP와 법령 API 연결 상태."""
+        return lawapi.status()
+
+    @app.get("/api/law/article")
+    def law_article(law: str = Query(min_length=2, max_length=80), article: str = Query(min_length=2, max_length=20)):
+        return lawapi.article(law, article)
 
     @app.get("/api/water-bodies")
     def water_bodies(west: float, south: float, east: float, north: float):
@@ -688,9 +806,8 @@ def create_app(repository=None, seed=None):
     def remove_project(identifier: str, request: Request):
         repo = request.app.state.repo
         find(repo, "projects", identifier)
-        for candidate in repo.list("candidates"):
-            if candidate["project_id"] == identifier:
-                delete_candidate(repo, candidate["id"])
+        for candidate in repo.list_meta("candidates", project_id=identifier):
+            delete_candidate(repo, candidate["id"])
         repo.delete("projects", identifier)
         return Response(status_code=204)
 
@@ -702,26 +819,23 @@ def create_app(repository=None, seed=None):
         project["name"] = original["name"][:114] + " · 복제"
         repo.put("projects", project)
         candidate_ids, design_ids = {}, {}
-        for candidate in repo.list("candidates"):
-            if candidate["project_id"] == identifier:
-                clone = record(input_only(candidate, CandidateCreate), project_id=project["id"], demo=candidate.get("demo", False))
-                candidate_ids[candidate["id"]] = clone["id"]
-                repo.put("candidates", clone)
-        for design in repo.list("designs"):
-            if design["project_id"] == identifier:
-                payload = input_only(design, DesignCreate)
-                payload["candidate_id"] = candidate_ids[design["candidate_id"]]
-                clone = record(payload, project_id=project["id"])
-                design_ids[design["id"]] = clone["id"]
-                repo.put("designs", clone)
-        for run in repo.list("runs"):
-            if run["project_id"] == identifier:
-                clone = copy.deepcopy(run)
-                clone.update(id=new_id(), project_id=project["id"], design_id=design_ids[run["design_id"]], source_run_id=run["id"], created_at=now(), updated_at=now())
-                # A copied immutable run retains the exact source snapshot for auditability.
-                if clone["status"] == "running":
-                    clone.update(status="failed", error="실행 중인 분석은 복제할 수 없습니다. 새 실행을 시작하세요.")
-                repo.put("runs", clone)
+        for candidate in repo.list("candidates", project_id=identifier):
+            clone = record(input_only(candidate, CandidateCreate), project_id=project["id"], demo=candidate.get("demo", False))
+            candidate_ids[candidate["id"]] = clone["id"]
+            repo.put("candidates", clone)
+        for design in repo.list("designs", project_id=identifier):
+            payload = input_only(design, DesignCreate)
+            payload["candidate_id"] = candidate_ids[design["candidate_id"]]
+            clone = record(payload, project_id=project["id"])
+            design_ids[design["id"]] = clone["id"]
+            repo.put("designs", clone)
+        for run in repo.list("runs", project_id=identifier):
+            clone = copy.deepcopy(run)
+            clone.update(id=new_id(), project_id=project["id"], design_id=design_ids[run["design_id"]], source_run_id=run["id"], created_at=now(), updated_at=now())
+            # A copied immutable run retains the exact source snapshot for auditability.
+            if clone["status"] == "running":
+                clone.update(status="failed", error="실행 중인 분석은 복제할 수 없습니다. 새 실행을 시작하세요.")
+            repo.put("runs", clone)
         return project_summary(repo, project)
 
     @app.get("/api/projects/{identifier}/workspace")
@@ -729,9 +843,7 @@ def create_app(repository=None, seed=None):
         repo = request.app.state.repo
         project = find(repo, "projects", identifier)
         runs = []
-        for run in repo.list("runs"):
-            if run["project_id"] != identifier:
-                continue
+        for run in repo.list("runs", project_id=identifier):
             summary = dict(run)
             if summary.get("result"):
                 summary["result"] = {key: value for key, value in summary["result"].items() if key != "hourly"}
@@ -740,8 +852,8 @@ def create_app(repository=None, seed=None):
                                                    if key != "modules"}
             runs.append(summary)
         return {"project": project_summary(repo, project),
-                "candidates": [readable("candidates", item) for item in repo.list("candidates") if item["project_id"] == identifier],
-                "designs": [with_defaults(readable("designs", item)) for item in repo.list("designs") if item["project_id"] == identifier], "runs": runs}
+                "candidates": [readable("candidates", item) for item in repo.list("candidates", project_id=identifier)],
+                "designs": [with_defaults(readable("designs", item)) for item in repo.list("designs", project_id=identifier)], "runs": runs}
 
     @app.post("/api/projects/{identifier}/candidates", status_code=201)
     def create_candidate(identifier: str, payload: CandidateCreate, request: Request):
@@ -851,12 +963,14 @@ def create_app(repository=None, seed=None):
                 raise HTTPException(409, f"기상자료를 준비하는 중입니다({status['ready_years']}/{status['total_years']}년). "
                                          "새 후보지는 Open-Meteo 무료 요청 한도 때문에 몇 분 걸릴 수 있습니다. 잠시 후 다시 분석하세요.")
         if not sync:
-            running = [item for item in repo.list("runs") if item["status"] == "running"]
+            running = repo.list_meta("runs", status="running")
             if len(running) >= 8:
                 raise HTTPException(429, "분석 대기열이 가득 찼습니다. 잠시 후 다시 실행하세요.")
         snapshot = copy.deepcopy({"project": project, "candidate": candidate, "design": design,
                                    "engine_version": VERSION,
-                                   "weather": {"source": weather.SOURCE, "years": weather.long_term_years()}})
+                                   "weather": {"source": weather.SOURCE, "years": weather.long_term_years()},
+                                   # v8 예측 기준일: 다시 실행해도 같은 12개월을 계산하게 고정
+                                   "as_of": datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()})
         run = record({"project_id": project["id"], "design_id": identifier, "status": "running", "snapshot": snapshot, "result": None, "error": None})
         repo.put("runs", run)
         if sync:
@@ -958,7 +1072,7 @@ def create_app(repository=None, seed=None):
         repo = request.app.state.repo
         find(repo, "projects", identifier)
         return [{key: value for key, value in item.items() if key != "processed"}
-                for item in repo.list("validation_processed") if item["project_id"] == identifier]
+                for item in repo.list("validation_processed", project_id=identifier)]
 
     return app
 

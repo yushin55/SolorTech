@@ -116,15 +116,15 @@ def irradiance_checks():
     return {stn: check for stn in irradiance_stations() if (check := irradiance_check(stn))}
 
 
-def nearest_correction(latitude, longitude, checks):
-    """Factors of the nearest pyranometer station within MAX_CORRECTION_KM (coordinate distance)."""
+def nearest_correction(latitude, longitude, checks, max_km=MAX_CORRECTION_KM):
+    """Factors of the nearest pyranometer station (optionally only within ``max_km``)."""
     from .stations import distance_km
 
     best = None
     for stn, check in (checks or {}).items():
         site = check["station"]
         distance = distance_km(latitude, longitude, site["latitude"], site["longitude"])
-        if distance <= MAX_CORRECTION_KM and (best is None or distance < best[0]):
+        if (max_km is None or distance <= max_km) and (best is None or distance < best[0]):
             best = (distance, int(stn), check["factors"])
     if best is None:
         return None

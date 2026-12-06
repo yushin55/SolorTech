@@ -8,7 +8,7 @@ import type { CsvSummary, ImportTarget } from "./ChatAttachment";
 type Reply = { answer: string; source: "gemini" | "guide" };
 type Question = { screen: GuideKey; question: string; csv?: CsvSummary };
 type Exchange = Question & { answer: string; source: Reply["source"] | "action"; filename?: string };
-const prompts = ["처음 시작할 때 어떤 파일이 필요한가요?", "설비정보 엑셀과 발전실적 ZIP은 어디에 넣나요?", "이 화면에서 무엇을 하면 되나요?"];
+const prompts = ["처음 시작할 때 어떤 파일이 필요한가요?", "규제요인의 입지 판정은 어떻게 보나요?", "이 화면에서 무엇을 하면 되나요?"];
 
 export default function SupportChat({ open, screen, title, target, onClose }: {
   open: boolean; screen: GuideKey; title: string; target: ImportTarget; onClose: () => void;

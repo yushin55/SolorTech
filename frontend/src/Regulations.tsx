@@ -2,16 +2,17 @@ import { useEffect, useState } from "react";
 import * as L from "leaflet";
 import type { Feature } from "geojson";
 import { api } from "./api";
-import type { Polygon } from "./types";
+import type { Polygon, SiteType } from "./types";
+import SitingReview from "./SitingReview";
 
 type Layer = { id: string; label: string; color: string };
 type Catalog = { configured: boolean; source: string; source_url: string; notice: string; layers: Layer[] };
 type MapData = Catalog & { status: string; warning: string | null; results: { id: string; complete: boolean; features: Feature[] }[] };
 type Check = { status: string; warning: string | null; basis?: string; items: (Layer & { status: "overlap" | "clear" | "unknown" })[] };
-export type RegulationTarget = { name: string; latitude: number; longitude: number; geometry: Polygon | null };
+export type RegulationTarget = { name: string; latitude: number; longitude: number; geometry: Polygon | null; siteType?: SiteType | null; capacityKw?: number | null };
 
-export default function Regulations({ map, target, hiddenPanel = false, showLayers = false }: {
-  map: L.Map | null; target: RegulationTarget | null; hiddenPanel?: boolean; showLayers?: boolean;
+export default function Regulations({ map, target, hiddenPanel = false, showLayers = false, showReview = true }: {
+  map: L.Map | null; target: RegulationTarget | null; hiddenPanel?: boolean; showLayers?: boolean; showReview?: boolean;
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [enabled, setEnabled] = useState(true);
@@ -40,8 +41,10 @@ export default function Regulations({ map, target, hiddenPanel = false, showLaye
     if (!target || !catalog?.configured) return;
     const controller = new AbortController();
     setError("");
+    // 경기 규제 레이어 확인은 이름·좌표·경계만 받는다(그 밖의 키는 서버가 422로 거절).
+    const { siteType: _siteType, capacityKw: _capacityKw, ...checked } = target;
     void api<Check>("/regulations/check", {
-      method: "POST", body: JSON.stringify(target), signal: controller.signal,
+      method: "POST", body: JSON.stringify(checked), signal: controller.signal,
     }).then((result) => { if (!controller.signal.aborted) setCheck(result); })
       .catch((e) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
@@ -95,6 +98,7 @@ export default function Regulations({ map, target, hiddenPanel = false, showLaye
   const unknown = check?.items.filter((item) => item.status === "unknown").length || 0;
   return (
     <section className="regulation-panel" aria-label="규제지역 확인" hidden={hiddenPanel}>
+      {target && !hiddenPanel && showReview && <SitingReview target={target} />}
       <div className="rank-head"><h4>규제요인</h4><span>경기도 공식 자료</span></div>
       <label className="regulation-switch">
         <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />규제지역 표시

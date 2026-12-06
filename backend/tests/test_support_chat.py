@@ -41,7 +41,7 @@ def test_offline_chat_covers_files_and_current_screen(monkeypatch):
     monkeypatch.setattr(support_chat, "chat_settings", lambda: ("", ""))
     with client() as api:
         for question, snippet in [("어떤 파일이 필요한가요?", "파일 없이"),
-                                  ("ZIP은 어디에 넣나요?", "solartech/"),
+                                  ("규제 판정은 어디서 보나요?", "입지 1차 판정"),
                                   ("이 화면은 뭔가요?", "PDF 저장")]:
             result = api.post("/api/support/chat", json={"screen": "report", "question": question}).json()
             assert result["source"] == "guide" and snippet in result["answer"]

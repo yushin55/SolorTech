@@ -22,7 +22,8 @@ from app.seed import seed_candidates  # noqa: E402
 def sites(extra):
     points = []  # demo candidates first: they are what a first visitor analyses
     try:
-        for candidate in seed_candidates():
+        for entry in seed_candidates():
+            candidate = entry[0] if isinstance(entry, tuple) else entry  # (candidate, designs)
             points.append((float(candidate["latitude"]), float(candidate["longitude"]), candidate.get("name")))
     except Exception as error:
         print(f"seed candidates skipped: {error}")
@@ -42,6 +43,8 @@ def main(extra):
     """Best effort within PREFETCH_BUDGET_SECONDS (default 300): Open-Meteo's free
     limits allow only a few 30-year sites per minute-window, so the build fetches
     what fits (demo candidates first) and analyses fetch the rest on first use."""
+    from shared_cache import use_shared_weather_cache
+    use_shared_weather_cache()
     years = weather.long_term_years()
     targets = sites(extra)
     budget = float(os.getenv("PREFETCH_BUDGET_SECONDS", "300"))

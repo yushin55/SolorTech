@@ -106,3 +106,12 @@ def get_or_compute(key, compute):
 def clear_memory():
     with _lock:
         _memory.clear()
+
+
+def _register():
+    from . import memory
+
+    memory.on_pressure(clear_memory)
+
+
+_register()

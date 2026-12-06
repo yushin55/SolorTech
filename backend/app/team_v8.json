@@ -1,0 +1,29 @@
+{
+  "id": "solartech_1127_cloudy_angle_rain",
+  "label": "팀 v8 예측식 (각도·강수·흐린 날 보정, 기상청 관측)",
+  "formula": "E_day = 용량(kW) × q × scale × (경사면/수평면 청천 일사비)^w × (1 + 강수mm)^(β0 + β1·q)",
+  "terms": {
+    "q": "관측소 일 수평면 일사량(kWh/m²) ÷ 1 kW/m²",
+    "angle": "후보지 경사각·방위각의 청천(ineichen) 경사면/수평면 일사량 비율, 하루 단위",
+    "w": "일조율 0.30 미만(흐린 날)이면 흐린 날 가중치, 아니면 1",
+    "rain": "당일 강수량(mm)",
+    "temperature": "기온 보정 없음 (계수 1, 기온은 참고로만 표시)"
+  },
+  "coefficients": {"scale": 0.7052742054862867, "beta0": -0.06640625, "beta1_per_hour": 0.012890625000000001, "cloudy_weight": 0.5},
+  "fitted_on": "공통 표본 28개 발전소, 79,345 발전소·일 전체 재학습",
+  "lookback_years": 20,
+  "min_history_years": 10,
+  "validation": {
+    "monthly_wape_pct": 13.715, "daily_wape_pct": 17.231, "annual_wape_pct": 9.445,
+    "plant_months": 1958, "plants": 28,
+    "weather": "관측 기상으로 검증 (발전소 단위 분리, LOSO)",
+    "forecast_weather_validated": false
+  },
+  "source": "SolarTech_시간별일사량_각도환산_LOSO_1127.ipynb · solartech_pv_forecast.py (11/30)",
+  "weather_source": "기상청 기상자료개방포털 종관기상관측(ASOS) 일자료, 96개 관측소 중 일사 자료가 있는 88곳 (공공누리 출처표시)",
+  "limits": [
+    "월 오차 13.7%는 실제 관측 기상으로 검증한 값입니다. 미래 기상으로 예측했을 때의 오차는 아직 검증 전입니다.",
+    "가장 가까운 기상청 관측소 중 같은 달 자료가 10년 이상인 곳을 씁니다. 관측소가 40km 이상 떨어질 수 있습니다.",
+    "기온 보정은 없습니다. 계수는 계속 수정될 수 있습니다."
+  ]
+}

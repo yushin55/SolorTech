@@ -3,6 +3,7 @@ import { api, num } from "./api";
 import type { Candidate, Design, Run, SiteInfo, SiteType, WaterBody } from "./types";
 import RegionalSolar from "./RegionalSolar";
 import SiteSolar from "./SiteSolar";
+import PointWeather from "./PointWeather";
 import type { RegionalLocation, RegionalSummary } from "./RegionalSolar";
 
 type Props = {
@@ -19,6 +20,8 @@ type Props = {
   pending: boolean;
   preparing: boolean;
   onContinue?: (site: WaterBody) => Promise<void>;
+  /** 경계 없이 고른 지점(지도 경계 서버가 느릴 때 등)을 좌표 후보지로 저장하고 설계 단계로 간다. */
+  onContinuePoint?: (name: string) => Promise<void>;
   onClose: () => void;
   onZoom: () => void;
   onOpenGyeonggi: () => void;
@@ -35,7 +38,7 @@ const tabs = [
 export type SiteTab = typeof tabs[number]["id"];
 
 export default function SelectedSite({ site, regionPoint, siteType, savedName, savedCandidate, savedDesign, loading, error, run, stale, pending, preparing,
-  onContinue, onClose, onZoom, onOpenGyeonggi, tab, onTab, summaryOnly = false }: Props) {
+  onContinue, onContinuePoint, onClose, onZoom, onOpenGyeonggi, tab, onTab, summaryOnly = false }: Props) {
   const [info, setInfo] = useState<SiteInfo | null>(null);
   const [infoError, setInfoError] = useState("");
   const [location, setLocation] = useState<RegionalLocation | null>(null);
@@ -98,6 +101,15 @@ export default function SelectedSite({ site, regionPoint, siteType, savedName, s
           aria-pressed={tab === item.id} onClick={() => onTab(item.id)}>{item.label}</button>)}
       </nav>}
     </>}
+    {!site && regionPoint && !loading && onContinuePoint && !summaryOnly && <div className="selected-site-point-continue">
+      {continueError && <p className="selected-site-error" role="alert">{continueError}</p>}
+      <button className="btn primary block" disabled={preparing} onClick={async () => {
+        setContinueError("");
+        try { await onContinuePoint(title); }
+        catch (cause) { setContinueError(cause instanceof Error ? cause.message : "설계 단계로 이동하지 못했습니다."); }
+      }}>{preparing ? "설계 준비 중…" : "이 위치로 다음 · 설계 조건 입력"}</button>
+      <p className="rank-note">경계 없이 좌표로 저장합니다. 2단계에서 설치용량을 입력하거나, 나중에 지도에서 경계를 그려 넣을 수 있어요.</p>
+    </div>}
     {hasSelection && (tab === "potential" || tab === "generation") && <>
       <SiteSolar tab={tab} site={site} point={regionPoint} siteType={siteType} candidate={savedCandidate}
         design={savedDesign} />
@@ -107,6 +119,8 @@ export default function SelectedSite({ site, regionPoint, siteType, savedName, s
             onOpenGyeonggi={onOpenGyeonggi} onRetry={() => setRetry((old) => old + 1)} />
         </details>}
     </>}
+    {hasSelection && latitude != null && longitude != null && latitude >= 33 && latitude <= 39 && longitude >= 124 && longitude <= 132 &&
+      <PointWeather latitude={latitude} longitude={longitude} />}
     {site && tab === "overview" && <>
       <dl className="selected-site-facts">
         <div><dt>{building ? "건축물 용도" : "대상 유형"}</dt><dd>{site.kind}</dd></div>
@@ -152,6 +166,6 @@ export default function SelectedSite({ site, regionPoint, siteType, savedName, s
     </>}
     {!hasSelection && !loading && <div className="selected-site-empty"><strong>지도에서 부지 또는 지역을 클릭하세요</strong>
       <button className="btn block" onClick={onZoom}>부지 경계가 보이도록 확대</button></div>}
-    {error && <p className="rank-note">{error}</p>}
+    {error && <p className="rank-note selected-site-warning">{error}</p>}
   </section>;
 }

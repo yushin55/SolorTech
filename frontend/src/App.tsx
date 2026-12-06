@@ -3,18 +3,16 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+// v2: 첫 방문은 빈 "새 태양광 검토"에서 시작한다(이전 선택은 한 번 초기화).
+const PROJECT_KEY = "solar-project-v2";
 import type { ReactNode } from "react";
 import {
-  ChartLine,
   CircleHelp,
   ClipboardCheck,
-  CloudSun,
-  Database,
-  Factory,
   FileText,
-  FileUp,
   GitCompareArrows,
   MessageCircle,
   Search,
@@ -38,6 +36,7 @@ import type {
   Catalog,
   Design,
   Plant,
+  Polygon,
   Project,
   Run,
   Settings,
@@ -55,17 +54,14 @@ import {
   gradeOf,
   mappedCandidate,
 } from "./mapData";
-import Validation from "./Validation";
-import SolarTech from "./SolarTech";
 import { GuidePanel } from "./Guide";
 import SupportChat from "./SupportChat";
 import type { GuideKey } from "./Guide";
-import type { AssetImportResult, AssetInputs } from "./SolarTech";
-import { ModelValidation, PlantRecords, WeatherValidation } from "./Records";
 import { GLOSSARY } from "./Steps";
+import { basisLabel, energyBand } from "./energyBasis";
 import ReportBody from "./Report";
 
-type Page = "review" | "data" | "assets" | "weather" | "model" | "compare" | "validation" | "report";
+type Page = "review" | "compare" | "report";
 type Modal =
   | { kind: "project"; project?: Project }
   | { kind: "candidate"; candidate: Candidate; isNew?: boolean }
@@ -76,11 +72,6 @@ const icons: Record<Page, LucideIcon> = {
   review: ClipboardCheck,
   compare: GitCompareArrows,
   report: FileText,
-  data: Database,
-  assets: Factory,
-  weather: CloudSun,
-  model: ChartLine,
-  validation: FileUp,
 };
 const compareKey = (projectId: string) => `solar-compare-${projectId}`;
 function readRegistered(projectId: string): string[] | null {
@@ -100,7 +91,7 @@ function writeRegistered(projectId: string, ids: string[]) {
 }
 const pages: {
   id: Page;
-  group: "검토" | "근거 데이터" | "도구";
+  group: "검토";
   label: string;
   hint: string;
   title: string;
@@ -130,50 +121,6 @@ const pages: {
     hint: "인쇄·PDF·CSV",
     title: "사업 검토 보고서",
     description: "입력 조건과 6단계 산정 근거를 담은 결과를 저장합니다.",
-  },
-  {
-    id: "data",
-    group: "근거 데이터",
-    label: "운영실적",
-    hint: "K-water 27곳 일별 기록",
-    title: "K-water 운영실적 데이터",
-    description:
-      "아산정수장 일 발전량과 26개 발전소 일 전력거래량을 품질 점검하고 같은 날짜의 물리 모델과 비교합니다.",
-  },
-  {
-    id: "assets",
-    group: "근거 데이터",
-    label: "설비정보·발전실적",
-    hint: "SolarTech 엑셀·ZIP 실적",
-    title: "SolarTech 설비정보·발전실적",
-    description:
-      "SolarTech 엑셀의 발전소·모듈·인버터 제원을 조회해 사업성 검토로 가져오고, ZIP 발전실적을 완료된 분석과 같은 기간으로 대조합니다.",
-  },
-  {
-    id: "weather",
-    group: "근거 데이터",
-    label: "기상 관측 검증",
-    hint: "기상청 일사계·평년값",
-    title: "기상 관측 검증",
-    description:
-      "ERA5 재분석 일사량을 기상청 ASOS 일사계 관측과 비교해 보정하고, 기상청 평년값(1991~2020)과 기후조건을 대조합니다.",
-  },
-  {
-    id: "model",
-    group: "근거 데이터",
-    label: "보정 모델 검증",
-    hint: "처음 보는 발전소 예측 오차",
-    title: "운영실적 보정 모델 검증",
-    description:
-      "발전소를 하나씩 빼고 학습해 예측하는 장소 분리 검증으로 물리 모델 대비 오차 개선을 확인합니다.",
-  },
-  {
-    id: "validation",
-    group: "도구",
-    label: "실적 CSV 대조",
-    hint: "새 계량 자료 비교",
-    title: "신규 실적 CSV 대조",
-    description: "계량 자료를 올리면 해당 날짜의 실제 기상으로 설계안을 계산해 월별로 비교합니다.",
   },
 ];
 const axis = { fill: "#6b7280", fontSize: 12 };
@@ -290,7 +237,7 @@ export default function App() {
     [workspace, setWorkspace] = useState<Workspace | null>(null),
     [catalog, setCatalog] = useState<Catalog | null>(null),
     [projectId, setProjectId] = useState(
-      localStorage.getItem("solar-project") || "",
+      localStorage.getItem(PROJECT_KEY) || "",
     ),
     [candidateId, setCandidateId] = useState(""),
     [designId, setDesignId] = useState(""),
@@ -357,14 +304,34 @@ export default function App() {
     setProjects(p);
     return p;
   }, []);
+  // 첫 화면은 빈 지도에서 사용자가 부지를 직접 고르게 한다(멘토 피드백 11/17):
+  // 처음 불러올 때는 후보지·설계를 미리 고르지 않고, 이후 갱신에서는 기존 선택을 유지한다.
+  const firstWorkspace = useRef(true);
+  // 로고: 처음 열었을 때와 같은 첫 화면(시작 검토 · 1단계 · 후보지 미선택 · 지도 초기 위치)으로 돌아간다.
+  const [homeKey, setHomeKey] = useState(0);
+  function goHome() {
+    const start = projects.find((v) => v.start) ?? projects[0];
+    firstWorkspace.current = true;
+    setPage("review");
+    setStep(1);
+    setCandidateId("");
+    setDesignId("");
+    setHistoryId("");
+    setActiveRun(null);
+    setHomeKey((k) => k + 1);
+    if (start && start.id !== projectId) setProjectId(start.id);
+    else if (projectId) void refreshWorkspace(projectId).catch(handleError);
+  }
   const refreshWorkspace = useCallback(async (id: string) => {
     const w = await api<Workspace>(`/projects/${id}/workspace`);
     setWorkspace(w);
+    const fresh = firstWorkspace.current;
+    firstWorkspace.current = false;
     setCandidateId((old) =>
-      w.candidates.some((c) => c.id === old) ? old : w.candidates[0]?.id || "",
+      w.candidates.some((c) => c.id === old) ? old : fresh ? "" : w.candidates[0]?.id || "",
     );
     setDesignId((old) =>
-      w.designs.some((d) => d.id === old) ? old : w.designs[0]?.id || "",
+      w.designs.some((d) => d.id === old) ? old : fresh ? "" : w.designs[0]?.id || "",
     );
     return w;
   }, []);
@@ -378,14 +345,14 @@ export default function App() {
         setCatalog(c);
         setHealth(h);
         if (p.length)
-          setProjectId((old) => (p.some((v) => v.id === old) ? old : p[0].id));
+          setProjectId((old) => (p.some((v) => v.id === old) ? old : (p.find((v) => v.start) ?? p[0]).id));
       })
       .catch(handleError)
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => {
     if (!projectId) return;
-    localStorage.setItem("solar-project", projectId);
+    localStorage.setItem(PROJECT_KEY, projectId);
     setHistoryId("");
     setActiveRun(null);
     setLoading(true);
@@ -549,16 +516,16 @@ export default function App() {
       handleError(e);
     }
   }
-  function newCandidate(position?: { latitude: number; longitude: number }) {
+  function newCandidate(position?: { latitude: number; longitude: number; geometry?: Polygon }) {
     const lat = position?.latitude ?? 36.55,
       lng = position?.longitude ?? 127.02;
     const c: Candidate = {
       id: "",
       project_id: projectId,
-      name: "새 수면 후보지",
+      name: position?.geometry ? "직접 그린 후보지" : "새 수면 후보지",
       latitude: lat,
       longitude: lng,
-      geometry: {
+      geometry: position?.geometry ?? {
         type: "Polygon",
         coordinates: [
           [
@@ -666,9 +633,14 @@ export default function App() {
       if (isNew) setDesignId(d?.id || "");
       if (d) setSelected((s) => [...s, d.id]);
       setModal(null);
+      // 새 후보지는 저장하면 바로 2단계(설계 조건)로 넘어간다. 기상자료는 그동안 뒤에서 받아 둔다.
+      if (isNew && d) {
+        setPage("review");
+        setStep(2);
+      }
       setNotice(
         isNew
-          ? "후보지와 기본 설계안을 만들었습니다. ‘분석 실행’으로 사업성을 계산하세요."
+          ? "후보지와 기본 설계안을 만들었습니다. 설계 조건을 확인하고 ‘저장하고 분석’을 누르세요. 새 위치는 기상자료를 받느라 첫 분석이 몇 분 걸릴 수 있어요."
           : "후보지를 저장했습니다.",
       );
     } catch (e) {
@@ -806,16 +778,6 @@ export default function App() {
       handleError(e);
     }
   }
-  /** SolarTech 엑셀 발전소 → 후보지 + 설계안 (이미 가져온 발전소는 기존 후보지를 연다). */
-  async function importAsset(assetId: string, values: AssetInputs) {
-    const result = await mutate<AssetImportResult>(`/projects/${projectId}/solartech-assets/${assetId}`, "POST", values);
-    await refreshWorkspace(projectId);
-    setCandidateId(result.candidate.id);
-    setDesignId(result.design?.id || "");
-    setHistoryId("");
-    setPage("review");
-    setNotice(result.already_imported ? "이미 가져온 발전소입니다. 기존 후보지를 열었습니다." : "엑셀 설비정보로 후보지와 설계안을 만들었습니다.");
-  }
   function selectCandidate(id: string) {
     setCandidateId(id);
     setDesignId(workspace?.designs.find((d) => d.candidate_id === id)?.id || "");
@@ -898,6 +860,8 @@ export default function App() {
         ...(m.vmp_v != null && { vmp_v: m.vmp_v, voc_v: m.voc_v, voltage_temp_coeff_pct: m.voltage_temp_coeff_pct, gamma_pdc: m.gamma_pdc }),
       });
     if (siteType !== "floating") Object.assign(costs, { float_per_kw: 0, mooring_per_kw: 0 });
+    // 지붕형은 부지 토목공사가 없다(기본 7천만 원이 그대로 들어가면 소규모 지붕 사업성이 크게 왜곡됨).
+    if (siteType === "building") Object.assign(costs, { civil: 0 });
     Object.assign(equipment, { capacity_mode: "capacity", target_capacity_kw: targetKw });
     return { ...catalog!.defaults, equipment, costs };
   }
@@ -906,8 +870,13 @@ export default function App() {
     point: { latitude: number; longitude: number },
     name: string,
     siteType: SiteType,
+    advance = false,
   ) {
-    if (!catalog) return;
+    if (!catalog) {
+      if (advance) throw new Error("설계 기본값을 불러온 뒤 다시 시도하세요.");
+      return;
+    }
+    if (advance) setSaving(true);
     try {
       const c = await mutate<Candidate>(`/projects/${projectId}/candidates`, "POST", {
         name,
@@ -932,11 +901,23 @@ export default function App() {
       setCandidateId(c.id);
       setDesignId(d.id);
       setHistoryId("");
+      warmWeather(c.id);
+      if (advance) {
+        // 지도에서 경계 없이 고른 지점: 바로 2단계(설계 조건)로 간다.
+        setDraft(structuredClone(d));
+        setActiveRun(null);
+        setPage("review");
+        setStep(2);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
       setNotice(
         `좌표(위도 ${num(point.latitude, 5)}, 경도 ${num(point.longitude, 5)})를 후보지로 저장했습니다. ‘다음’으로 설비 조건을 입력하세요.`,
       );
     } catch (e) {
+      if (advance) throw e;
       handleError(e);
+    } finally {
+      if (advance) setSaving(false);
     }
   }
   async function moveCandidate(point: { latitude: number; longitude: number }) {
@@ -992,21 +973,23 @@ export default function App() {
     : null;
   const showRun = page === "report";
   return (
-    <div className={"app" + (panel ? " guide-open" : "")}>
+    // The map-first layout (icon sidebar, no page header) is chosen by page, not by the map
+    // being on screen, so it does not flash the old wide layout while the workspace loads.
+    <div className={"app" + (panel ? " guide-open" : "") + (page === "review" && step === 1 ? " climate-layout" : "")}>
       <aside className="sidebar">
         <a
           className="brand"
           href="#"
           onClick={(e) => {
             e.preventDefault();
-            setPage("review");
+            goHome();
           }}
         >
           <img src="/solartech-logo.png" alt="SolarTech" width="200" height="40" />
           <small>태양광 입지·사업성 분석 플랫폼</small>
         </a>
         <nav className="nav" aria-label="화면">
-          {(["검토", "근거 데이터", "도구"] as const).map((group) => (
+          {(["검토"] as const).map((group) => (
             <div className="nav-group" key={group} aria-label={group} role="group">
               {pages
                 .filter((n) => n.group === group)
@@ -1047,7 +1030,7 @@ export default function App() {
             >
               {projects.map((p) => (
                 <option value={p.id} key={p.id}>
-                  {p.name}
+                  {p.demo ? `${p.name} (예시)` : p.name}
                 </option>
               ))}
               {!projects.length && <option value="">프로젝트 없음</option>}
@@ -1173,7 +1156,7 @@ export default function App() {
           <>
             {page === "review" && (
               <Wizard
-                key={projectId}
+                key={`${projectId}:${homeKey}`}
                 step={step}
                 setStep={setStep}
                 workspace={workspace}
@@ -1228,6 +1211,7 @@ export default function App() {
                           climateMode={climateMode}
                           onPickPlant={pickPlant}
                           onContinueSite={prepareMappedSite}
+                          onContinuePoint={(point, name, siteType) => createAtPoint(point, name, siteType, true)}
                           preparingSite={saving}
                           onPoint={onPoint}
                           pickedPoint={pickedPoint}
@@ -1240,10 +1224,6 @@ export default function App() {
                   )}
               />
             )}
-            {page === "data" && <PlantRecords onError={handleError} />}
-            {page === "assets" && <SolarTech onImport={importAsset} runs={workspace.runs} />}
-            {page === "model" && <ModelValidation onError={handleError} />}
-            {page === "weather" && <WeatherValidation onError={handleError} />}
             {page === "compare" && (() => {
               const q = compareQuery.trim().toLowerCase();
               const items = registeredLive
@@ -1378,14 +1358,6 @@ export default function App() {
                 </div>
               );
             })()}
-            {page === "validation" && (
-              <Validation
-                key={projectId}
-                run={activeRun?.result ? activeRun : null}
-                runs={latestRuns}
-                onError={handleError}
-              />
-            )}
             {page === "report" &&
               (result ? (
                 <>
@@ -1696,7 +1668,7 @@ function Comparison({
     : ([
         grade,
         [
-          "후보 수면 면적",
+          "후보지 면적 (수면·부지)",
           "ha",
           (r: Run) =>
             r.result!.layout ? num(r.result!.layout.area_m2 / 10000, 2) : "경계 없음",
@@ -1720,9 +1692,9 @@ function Comparison({
           "발전량 근거",
           "",
           (r: Run) =>
-            r.result!.energy_basis === "calibrated"
-              ? `운영실적 보정 (P10 ${num((r.result!.calibration?.annual_p10_kwh ?? 0) / 1000, 0)} MWh)`
-              : "물리 모델 단독",
+            energyBand(r.result!)
+              ? `${basisLabel(r.result!)} (${energyBand(r.result!)!.low} ${num(energyBand(r.result!)!.p10 / 1000, 0)} MWh)`
+              : basisLabel(r.result!),
         ],
         [
           "용량당 발전량",
@@ -1768,7 +1740,16 @@ function Comparison({
             ] as const,
         ),
         ["기상자료", "", (r: Run) => r.result!.provenance.weather_source],
-        ["미확인 조건", "", () => "인허가·계통·구조·수심"],
+        [
+          "미확인 조건",
+          "",
+          (r: Run) =>
+            r.result!.steps.site.site_type === "floating"
+              ? "인허가·계통·구조·수심"
+              : r.result!.steps.site.site_type === "building"
+                ? "인허가·계통·지붕 하중"
+                : "인허가·계통·지반·경사",
+        ],
       ] as const);
   return (
     <div

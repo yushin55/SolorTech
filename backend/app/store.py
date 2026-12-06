@@ -6,6 +6,19 @@ import threading
 import uuid
 from pathlib import Path
 
+# 목록·필터에 쓰는 작은 필드. Firestore에서는 문서 뿌리에 따로 두어, 큰 본문(시간별 결과 등)을
+# 읽지 않고도 어느 프로젝트·설계의 것인지, 상태가 무엇인지 알 수 있게 한다.
+META_FIELDS = ("id", "project_id", "candidate_id", "design_id", "run_id", "status",
+               "created_at", "updated_at", "solartech_asset_id")
+
+
+def meta_of(value):
+    return {key: value[key] for key in META_FIELDS if key in value}
+
+
+def matches(value, where):
+    return all(value.get(key) == expected for key, expected in where.items())
+
 
 class LocalRepository:
     storage = "local"
@@ -32,10 +45,13 @@ class LocalRepository:
             row = self.connection.execute("SELECT data FROM documents WHERE kind=? AND id=?", (kind, identifier)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def list(self, kind):
+    def list(self, kind, **where):
         with self.lock:
             rows = self.connection.execute("SELECT data FROM documents WHERE kind=? ORDER BY rowid", (kind,)).fetchall()
-        return [json.loads(row[0]) for row in rows]
+        return [value for value in (json.loads(row[0]) for row in rows) if matches(value, where)]
+
+    def list_meta(self, kind, **where):
+        return [meta_of(value) for value in self.list(kind, **where)]
 
     def delete(self, kind, identifier):
         with self.lock, self.connection:
@@ -97,15 +113,16 @@ class FirestoreRepository:
         for index, piece in enumerate(pieces):
             ref.collection("chunks").document(f"{version}_{index}").set({"data": piece})
         old = ref.get().to_dict() or {}
-        ref.set({"version": version, "parts": len(pieces)})
+        ref.set({"version": version, "parts": len(pieces), "meta": meta_of(value)})
         for index in range(old.get("parts", 0)):
             ref.collection("chunks").document(f"{old['version']}_{index}").delete()
         return value
 
-    def get(self, kind, identifier):
+    def get(self, kind, identifier, root=None):
         ref = self._reference(kind, identifier)
         for _ in range(3):
-            item = ref.get().to_dict()
+            item = root if root is not None else ref.get().to_dict()
+            root = None
             if not item:
                 return None
             pieces = [ref.collection("chunks").document(f"{item['version']}_{i}").get().to_dict() for i in range(item["parts"])]
@@ -114,8 +131,38 @@ class FirestoreRepository:
             # An update may switch the root version and retire old chunks during a read.
         raise RuntimeError("Firestore record changed repeatedly while reading. Retry the request.")
 
-    def list(self, kind):
-        return [self.get(kind, record.id) for record in self.client.collection(self.prefix + kind).stream()]
+    def _roots(self, kind):
+        """(id, root, meta) for every record; reads only the small root documents.
+
+        Records saved before roots carried ``meta`` are read once in full and get it added.
+        """
+        for record in self.client.collection(self.prefix + kind).stream():
+            root = record.to_dict() or {}
+            meta = root.get("meta")
+            if meta is None:
+                value = self.get(kind, record.id, root)
+                if value is None:
+                    continue
+                meta = meta_of(value)
+                try:
+                    record.reference.update({"meta": meta})
+                except Exception:  # noqa: BLE001 - a missing summary only costs a full read next time
+                    pass
+            yield record.id, root, meta
+
+    def list(self, kind, **where):
+        """Full records whose summary fields equal ``where`` (e.g. project_id=...); others are not read."""
+        found = []
+        for identifier, root, meta in self._roots(kind):
+            if matches(meta, where):
+                value = self.get(kind, identifier, root)
+                if value is not None and matches(value, where):
+                    found.append(value)
+        return found
+
+    def list_meta(self, kind, **where):
+        """Only the small summary fields (``META_FIELDS``), without reading record bodies."""
+        return [meta for _, _, meta in self._roots(kind) if matches(meta, where)]
 
     def delete(self, kind, identifier):
         with self.lock:

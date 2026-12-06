@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { date, num } from "./api";
 import { MonthlyEnergyChart, ReviewSteps, Term, Verdict } from "./Steps";
+import { basisLabel, energyBand } from "./energyBasis";
 import type { Run } from "./types";
 import { AssumptionTable, CapacityPlanCard, FinancingCard, ResultSummary, ScenarioTable, WeatherStationCard } from "./Business";
 
@@ -24,10 +25,10 @@ export default function ReportBody({ run, appendix }: { run: Run; appendix: Reac
   const result = run.result!;
   const { site, equipment, costs, revenue } = result.steps;
   const e = result.economics;
-  const cal = result.calibration && result.energy_basis === "calibrated" ? result.calibration : null;
+  const band = energyBand(result);
   const kpis: [ReactNode, string, string?][] = [
     ["설비용량", `${num(result.capacity_dc_kw, 0)} kW`, `AC ${num(result.capacity_ac_kw)} kW`],
-    ["연간 발전량", `${num(result.annual_kwh / 1000, 0)} MWh`, cal ? `범위 ${num(cal.annual_p10_kwh / 1000, 0)}–${num(cal.annual_p90_kwh / 1000, 0)} MWh` : "물리 모델 단독"],
+    ["연간 발전량", `${num(result.annual_kwh / 1000, 0)} MWh`, band ? `${basisLabel(result)} · ${band.name === "P10–P90" ? "범위" : "보수적~낙관적"} ${num(band.p10 / 1000, 0)}–${num(band.p90 / 1000, 0)} MWh` : "물리 모델 단독"],
     [<Term name="설비이용률" key="cf" />, `${num(result.capacity_factor_pct, 1)}%`, `하루 ${num(result.daily_hours, 1)}시간 발전`],
     ["총 공사비", eok(costs.total), `kW당 ${num(costs.per_kw / 10000, 0)}만 원`],
     [<Term name="B/C" key="bc" />, num(e.bc, 2), e.bc != null && e.bc >= 1 ? "1 이상 · 비용 회수" : "1 미만"],
@@ -38,7 +39,7 @@ export default function ReportBody({ run, appendix }: { run: Run; appendix: Reac
   const steps: [string, string][] = [
     ["① 설치대상지", `${site.province} ${site.nearest_city} · ${site.structure_type === "seasonal" ? "가변형" : `고정형 ${site.tilt}°`} · 정남향 · 설계풍속 ${site.wind_speed_ms} m/s`],
     ["② 기자재", `${equipment.module.module_power_w} W × ${num(equipment.module_count)}장 = ${num(result.capacity_dc_kw, 0)} kW · 인버터 ${equipment.inverter.units.map((u) => `${u.kw} kW×${u.count}`).join(" + ")} · ${equipment.grid.voltage}`],
-    ["③ 발전량", `연 ${num(result.annual_kwh / 1000, 0)} MWh · ${result.physics.years.length}년 기상(${result.physics.years[0]}~${result.physics.years.at(-1)}) · ${cal ? "운영실적 보정" : "물리 모델"}`],
+    ["③ 발전량", `연 ${num(result.annual_kwh / 1000, 0)} MWh · ${result.physics.years.length}년 기상(${result.physics.years[0]}~${result.physics.years.at(-1)}) · ${basisLabel(result)}`],
     ["④ 공사비", `${eok(costs.total)} · 연 유지관리 ${num(costs.annual_om / 10000)}만 원`],
     ["⑤ 수익", `1년차 ${eok(revenue.first_year_revenue, 2)} (${num(revenue.price_per_kwh, 0)}원/kWh${revenue.purpose === "self" ? ", 소내소비 포함" : ""})`],
     ["⑥ 재무성", `B/C ${num(e.bc, 2)} · NPV ${eok(e.npv)} · 필요 판매단가 ${num(e.required_price_per_kwh, 1)}원`],
@@ -60,7 +61,7 @@ export default function ReportBody({ run, appendix }: { run: Run; appendix: Reac
         <div className="report-details">
           <span>분석일 {date(run.created_at)}</span>
           <span>기준: K-water 표준설계모델 가이드라인</span>
-          <span>{cal ? "발전량: K-water 운영실적 보정" : "발전량: 물리 모델"}</span>
+          <span>발전량: {basisLabel(result)}</span>
         </div>
       </header>
 
@@ -83,7 +84,11 @@ export default function ReportBody({ run, appendix }: { run: Run; appendix: Reac
       <Section n={3} title="월별 발전량">
         <MonthlyEnergyChart result={result} />
         <p className="hint">
-          막대는 {cal ? "운영실적으로 보정한 발전량과 검증 오차 범위" : "물리 모델 발전량"}, 선은 보정 전 물리 모델입니다(단위 MWh).
+          {band
+            ? `막대는 ${basisLabel(result)} 발전량과 검증 오차 범위, 선은 보정 전 물리 모델입니다(단위 MWh).`
+            : result.energy_basis === "physics"
+              ? "막대는 물리 모델 발전량입니다(단위 MWh)."
+              : `막대는 ${basisLabel(result)} 발전량입니다(단위 MWh). 과거 관측 기간이 적어 오차 범위는 계산하지 않았습니다.`}
         </p>
       </Section>
 

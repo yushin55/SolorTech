@@ -86,7 +86,8 @@ def test_energy_inputs_change_the_key(snapshot, counted_weather):
         edited = deepcopy(snapshot)
         edited["design"]["equipment"].update(change)
         result = run_analysis(edited)
-        assert result["annual_kwh"] != base["annual_kwh"], change
+        # the physics result is what the cache stores (v8 ignores system loss by design)
+        assert result["physics"]["annual_kwh"] != base["physics"]["annual_kwh"], change
     assert len(counted_weather) == 4
     moved = deepcopy(snapshot)
     moved["candidate"]["latitude"] += .001

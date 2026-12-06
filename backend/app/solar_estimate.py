@@ -5,6 +5,9 @@ plant; each contributing plant-month must have at least 80% QC-passed days.
 """
 import calendar
 import math
+from threading import Lock
+
+import pandas as pd
 
 from . import kwater
 from .engine import guideline, siting
@@ -20,39 +23,65 @@ def _distance(latitude, longitude, plant):
     return 6371 * 2 * math.asin(min(1, math.sqrt(a)))
 
 
-def reference_plants(latitude, longitude, site_type):
-    daily = kwater.load_daily()
+_YIELDS = {"key": None, "rows": ()}
+_YIELDS_LOCK = Lock()
+
+
+def _plant_yields():
+    """Per-plant typical monthly yield from the imported records (location-independent).
+
+    Computed once per loaded record set: every map click used to copy and regroup
+    the whole daily table, and the first screen asks for it three times at once,
+    which pushed the 512 MB free instance over its memory limit.
+    """
+    daily, registry = kwater.load_daily(), kwater.load_registry()
+    key = (id(daily), id(registry))
+    with _YIELDS_LOCK:
+        if _YIELDS["key"] != key:
+            _YIELDS.update(key=key, rows=_compute_yields(daily, registry))
+        return _YIELDS["rows"]
+
+
+def _compute_yields(daily, registry):
     if daily.empty:
-        return []
+        return ()
     # Count each date once. Missing/zero/spike days never become normal output.
     valid = daily.drop_duplicates(["plant_id", "date"], keep="last")
-    valid = valid[(valid.flag == "ok") & valid.kwh.notna() & (valid.kwh > 0)].copy()
+    valid = valid.loc[(valid.flag == "ok") & valid.kwh.notna() & (valid.kwh > 0), ["plant_id", "date", "kwh"]]
     if valid.empty:
-        return []
-    valid["year"] = valid.date.dt.year
-    valid["month"] = valid.date.dt.month
-    monthly = valid.groupby(["plant_id", "year", "month"]).agg(days=("kwh", "count"), kwh=("kwh", "mean")).reset_index()
-    monthly = monthly[monthly.apply(lambda r: r.days >= calendar.monthrange(int(r.year), int(r.month))[1] * kwater.MIN_MONTH_COVERAGE, axis=1)]
+        return ()
+    monthly = (valid.assign(year=valid.date.dt.year, month=valid.date.dt.month)
+               .groupby(["plant_id", "year", "month"]).agg(days=("kwh", "count"), kwh=("kwh", "mean")).reset_index())
+    in_month = pd.to_datetime(dict(year=monthly.year, month=monthly.month, day=1)).dt.days_in_month
+    monthly = monthly[monthly.days >= in_month * kwater.MIN_MONTH_COVERAGE]
+    typical = monthly.groupby(["plant_id", "month"]).kwh.mean()
+    span = valid.groupby("plant_id").date.agg(["min", "max"])
     rows = []
-    for plant in kwater.load_registry():
+    for plant in registry:
         capacity = plant.get("capacity_kw", 0)
-        if not capacity or capacity <= 0:
+        if not capacity or capacity <= 0 or plant["id"] not in typical.index.get_level_values(0):
             continue
-        months = monthly[monthly.plant_id == plant["id"]].groupby("month").kwh.mean()
+        months = typical.loc[plant["id"]]
         if len(months) != 12:
             continue
         specific_yield = sum(float(months[m]) * calendar.monthrange(2025, m)[1] for m in range(1, 13)) / capacity
         if not math.isfinite(specific_yield) or specific_yield <= 0:
             continue
-        records = valid[valid.plant_id == plant["id"]]
         rows.append({"id": plant["id"], "name": plant["name"], "type": plant["type"],
                      "data_kind": plant["data_kind"], "capacity_kw": capacity,
-                     "distance_km": _distance(latitude, longitude, plant), "specific_yield": specific_yield,
+                     "latitude": plant["latitude"], "longitude": plant["longitude"], "specific_yield": specific_yield,
                      "monthly_specific_yield": [float(months[m]) * calendar.monthrange(2025, m)[1] / capacity for m in range(1, 13)],
-                     "first_date": records.date.min().date().isoformat(), "last_date": records.date.max().date().isoformat()})
-    comparable = [r for r in rows if (r["type"] == "floating") == (site_type == "floating")]
+                     "first_date": span.loc[plant["id"], "min"].date().isoformat(),
+                     "last_date": span.loc[plant["id"], "max"].date().isoformat()})
+    return tuple(rows)
+
+
+def reference_plants(latitude, longitude, site_type):
+    rows = [{key: value for key, value in row.items() if key not in ("latitude", "longitude")}
+            | {"distance_km": _distance(latitude, longitude, row)}
+            for row in _plant_yields() if (row["type"] == "floating") == (site_type == "floating")]
     # Do not transfer a floating-only reference to roofs/land, or vice versa.
-    return sorted(comparable, key=lambda row: (row["distance_km"], row["id"]))[:5]
+    return sorted(rows, key=lambda row: (row["distance_km"], row["id"]))[:5]
 
 
 def estimate(candidate, equipment=None):

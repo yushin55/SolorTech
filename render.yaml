@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: soomyeon-api
+    name: SolarTech-api
     runtime: docker
     plan: free
     region: singapore
@@ -19,11 +19,29 @@ services:
         value: /etc/secrets/firebase-key.json
       - key: SEED_DEMO
         value: "true"
+      # 댐·정수장 이름 검색(OpenStreetMap Nominatim, 무료·1초 1건). 막히면 local로 되돌린다.
       - key: GEOCODING_PROVIDER
-        value: local
+        value: nominatim
       - key: WATER_PROVIDER
         value: overpass
-      # 비공개 데이터 레포(소유자/레포). 읽기 토큰은 Render 대시보드 Secret Files에
-      # 이름 "data_token"으로 직접 넣는다(Blueprint에는 비밀값을 적지 않는다).
+      # VWorld 국가중점데이터(연속지적도WFS조회·토지이용계획속성조회) 인증키는 대시보드에 직접 넣는다.
+      # VWORLD_DOMAIN은 키를 발급받을 때 등록한 서비스 URL과 같아야 한다.
+      - key: VWORLD_API_KEY
+        sync: false
+      - key: VWORLD_DOMAIN
+        value: https://solartech-gold.vercel.app
+      # VWorld는 해외 서버를 막아 서울 리전 Vercel 함수(frontend/api/vworld-relay.js)를 거쳐 부른다.
+      # 비밀값은 Vercel 프로젝트 환경변수 VWORLD_RELAY_SECRET과 같은 값을 대시보드에 직접 넣는다.
+      - key: VWORLD_RELAY_URL
+        value: https://solartech-gold.vercel.app/api/vworld-relay
+      - key: VWORLD_RELAY_SECRET
+        sync: false
+      # 원자료는 Firebase Storage(같은 프로젝트)에서 빌드 때 받는다. 키는 Secret File "firebase-key.json".
+      - key: DATA_BUCKET
+        sync: false
+      - key: DATA_PREFIX
+        sync: false
+      # 예비: Storage가 비었거나 실패하면 비공개 데이터 레포(소유자/레포)에서 받는다.
+      # 읽기 토큰은 Render 대시보드 Secret Files에 이름 "data_token"으로 직접 넣는다.
       - key: DATA_REPO
         sync: false

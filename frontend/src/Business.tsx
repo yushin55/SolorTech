@@ -45,7 +45,7 @@ export function WeatherStationCard({ result }: { result: Result }) {
         ) : site.irradiance_station ? (
           <>기상청 {site.irradiance_station.name} 일사계 월별 계수(전 지역 공통)</>
         ) : (
-          <span className="muted">적용 안 함 (보정 모델 검증에서 오차가 줄지 않았거나 일사 관측소가 멀어서)</span>
+          <span className="muted">이 결과는 일사 보정 자료가 들어가기 전에 계산됐습니다. 다시 분석하면 가장 가까운 기상청 일사계로 보정합니다.</span>
         )}
       </p>
       {site.weather_basis && <p className="hint">{site.weather_basis}</p>}

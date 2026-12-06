@@ -1,0 +1,32 @@
+{
+  "id": "team_daily_v1",
+  "label": "팀 실측 보정식 (일사량·기온·강수 보정)",
+  "formula": "일 발전량(kWh) = a × 설비용량(kW) × 일사량 H(kWh/m²·일) × K_T × K_H × K_R",
+  "terms": {
+    "K_T": "max(0, 1 − γ(T − 20))  · T = 일평균기온(°C)",
+    "K_H": "exp(η(H − 4))  · H = 수평면 일사량(kWh/m²·일)",
+    "K_R": "(1 + R/1mm)^β  · R = 일강수량(mm)"
+  },
+  "coefficients": {"a": 0.948128, "gamma": 0.009041, "eta": -0.068547, "beta": -0.109981},
+  "fitted_on": "한국남부발전 등 실측 발전소 31곳 · 94,556 발전소-일 (2013-01~2026-02), 기상청 지정 관측소 일자료",
+  "source": "팀 노트북 SolarTech_이론식_LOSO_확장실측_실행완료_20261126_181413 · kW 표본 계수",
+  "validation": {
+    "method": "발전소 단위 분리 검증(LOSO): 검증 발전소를 빼고 계수를 맞춘 뒤 그 발전소를 예측",
+    "plants": 31,
+    "plant_days": 94556,
+    "daily_wape_pct": 23.51,
+    "baseline_daily_wape_pct": 30.11,
+    "monthly_wape_pct": 18.2,
+    "annual_wape_pct": 14.86,
+    "bias_pct": 0.8,
+    "annual_ratio_p10": 0.745,
+    "annual_ratio_p50": 1.013,
+    "annual_ratio_p90": 1.336,
+    "annual_samples": 244
+  },
+  "limits": [
+    "경사각·방위각 보정은 팀에서 확인 중이라 포함하지 않았습니다(수평면 일사량 기준).",
+    "계수는 관측소 일자료로 맞췄고, 웹은 후보지 좌표의 ERA5 일사량(가까운 일사계 관측소로 보정)·기온·강수를 넣습니다.",
+    "수상 발전소 표본이 적어 수상 후보지에는 K-water 운영실적 보정값을 함께 확인하세요."
+  ]
+}

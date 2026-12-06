@@ -1,7 +1,8 @@
 """Build the optional SolarTech equipment registry and generation archive during the server build.
 
 Looks only in ``<raw>/solartech/`` of the private data repository:
-- ``*.xlsx``  SolarTech 설비정보 엑셀 → data/solartech/registry.json
+- ``*.xlsx`` 또는 ``*.csv``  SolarTech 설비정보(엑셀, 또는 팀 드라이브의 발전소_설비정보_인근관측소_매칭.csv)
+  → data/solartech/registry.json
 - ``*.zip``   발전실적 ZIP (DATA_SolarPowerGeneration*.zip 등) → data/solartech/generation.sqlite3
 Missing files are skipped with a note; the app then shows the features as empty.
 
@@ -17,9 +18,9 @@ from app import generation, solartech  # noqa: E402
 
 def main(argv):
     folder = Path(argv[1]) / "solartech"
-    workbooks = sorted(folder.glob("*.xlsx")) if folder.is_dir() else []
+    workbooks = (sorted(folder.glob("*.xlsx")) + sorted(folder.glob("*.csv"))) if folder.is_dir() else []
     if not workbooks:
-        print("설비정보 엑셀 없음 (raw/solartech/*.xlsx) - 설비정보 화면은 비어 있습니다.")
+        print("설비정보 엑셀·CSV 없음 (raw/solartech/*.xlsx|*.csv) - 설비정보 화면은 비어 있습니다.")
         return
     registry = solartech.read_workbook(workbooks[0])
     solartech.DATA_PATH.parent.mkdir(parents=True, exist_ok=True)

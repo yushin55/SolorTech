@@ -21,7 +21,8 @@ SEASONS = {"spring": (3, 4, 5), "summer": (6, 7, 8), "autumn": (9, 10, 11), "win
 # (site physics, calibration reference, orientation table). Keep the last few.
 _SOLAR_CACHE = OrderedDict()
 _SOLAR_LOCK = threading.Lock()
-_SOLAR_CACHE_SIZE = 4
+_SOLAR_CACHE_SIZE = 48  # whole records and their two-year chunks
+SOLAR_CHUNK = 17_520  # hours, about two years
 
 
 def solar_position(midpoint, latitude, longitude):
@@ -35,9 +36,16 @@ def solar_position(midpoint, latitude, longitude):
         if cached is not None:
             _SOLAR_CACHE.move_to_end(key)
             return cached
-    solar = pvlib.solarposition.get_solarposition(midpoint, latitude, longitude, altitude=50)
-    zenith = solar.apparent_zenith.to_numpy()
-    azimuth = solar.azimuth.to_numpy()
+    # pvlib's NumPy SPA allocates dozens of temporaries per timestamp: 30 years
+    # at once peaked above 100 MB, enough to push a 512 MB instance over its
+    # limit. Chunks of about two years give identical values at a fraction of it.
+    zenith = np.empty(len(midpoint))
+    azimuth = np.empty(len(midpoint))
+    for start in range(0, len(midpoint), SOLAR_CHUNK):
+        part = pvlib.solarposition.get_solarposition(midpoint[start:start + SOLAR_CHUNK], latitude, longitude, altitude=50)
+        zenith[start:start + SOLAR_CHUNK] = part.apparent_zenith.to_numpy()
+        azimuth[start:start + SOLAR_CHUNK] = part.azimuth.to_numpy()
+        del part
     zenith.flags.writeable = False
     azimuth.flags.writeable = False
     with _SOLAR_LOCK:
@@ -162,6 +170,19 @@ def simulate(equipment, latitude, longitude, frame, durations):
     return power_kw, poa, warnings
 
 
+def _simulate_chunked(equipment, latitude, longitude, frame, durations):
+    """``simulate`` over consecutive slices: same values, bounded peak memory."""
+    if len(frame) <= SOLAR_CHUNK:
+        return simulate(equipment, latitude, longitude, frame, durations)
+    power_kw, poa, warnings = np.empty(len(frame)), np.empty(len(frame)), []
+    for start in range(0, len(frame), SOLAR_CHUNK):
+        stop = start + SOLAR_CHUNK
+        part = simulate(equipment, latitude, longitude, frame.iloc[start:stop], durations[start:stop])
+        power_kw[start:stop], poa[start:stop] = part[0], part[1]
+        warnings += part[2]
+    return power_kw, poa, list(dict.fromkeys(warnings))
+
+
 def interval_energy(equipment, latitude, longitude, weather):
     """Interval-start kWh series plus POA (Wh/m² per interval) and metadata."""
     frame, durations, source, assumptions, warnings = _weather_intervals(weather)
@@ -173,14 +194,14 @@ def interval_energy(equipment, latitude, longitude, weather):
         for season, season_months in SEASONS.items():
             mask = np.isin(months, season_months)
             if mask.any():
-                part = simulate({**equipment, "tilt": seasonal[season]}, latitude, longitude,
-                                frame[mask], durations[mask])
+                part = _simulate_chunked({**equipment, "tilt": seasonal[season]}, latitude, longitude,
+                                         frame[mask], durations[mask])
                 power_kw[mask], poa[mask] = part[0], part[1]
                 more += part[2]
         assumptions = assumptions + ["가변형 구조: 봄·여름·가을·겨울 경사각을 계절별로 바꾸어 계산했습니다."]
         more = list(dict.fromkeys(more))
     else:
-        power_kw, poa, more = simulate(equipment, latitude, longitude, frame, durations)
+        power_kw, poa, more = _simulate_chunked(equipment, latitude, longitude, frame, durations)
     series = pd.DataFrame({"kwh": power_kw * durations, "poa_wh": poa * durations,
                            "ghi_wh": frame.ghi.to_numpy() * durations,
                            "temp_air": frame.temp_air.to_numpy(), "hours": durations}, index=frame.index)
