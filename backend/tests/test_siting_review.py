@@ -76,7 +76,8 @@ def test_no_ordinance_rule_and_steep_slope(offline, monkeypatch):
     site, rows = site_and_buildings([("residential", 10)] * 8)
     result = run(site, rows, monkeypatch)
     assert by_id(result, 7)["result"] == "PASS"  # 고양시 조례에 이격 조항 없음
-    assert by_id(result, 8)["result"] == "BLOCK"  # 고양 일반 개발행위허가 15도 미만
+    assert by_id(result, 8)["result"] == "CHECK"  # 고양 15도 기준 초과지만 90m DEM이라 CHECK(36판)
+    assert "확인되면 설치할 수 없습니다" in by_id(result, 8)["reason"]
 
 
 def test_floating_ordinance_block_and_rooftop_exemption(offline, monkeypatch):
@@ -128,3 +129,16 @@ def test_elevation_falls_back_to_second_provider(monkeypatch):
     siting_review._heights.clear()
     assert siting_review.elevations([36.1, 36.2], [127.1, 127.2]) == [10.0, 11.0]
     assert any("opentopodata" in url for url in calls)
+
+
+def test_v36_no_parcel_is_out_of_range_and_floating_needs_water(offline, monkeypatch):
+    site, rows = site_and_buildings([])
+    monkeypatch.setattr(siting_review, "_land_use", lambda *a: {"status": "ok", "zones": [], "parcels": [], "parcel_count": 0})
+    result = run(site, rows, monkeypatch)
+    assert result["overall_label"].startswith("판정 범위 밖") and len(result["unjudged"]) == 12
+    monkeypatch.setattr(siting_review, "_land_use", lambda *a: {
+        "status": "ok", "zones": [], "overall": "PASS", "parcel_count": 1,
+        "parcels": [{"pnu": "4313025021100010000", "jibun": "산1임", "category": "임"}]})
+    floating = run(site, rows, monkeypatch, site_type="floating")
+    assert by_id(floating, 6)["result"] == "CHECK" and "수면이 아닙니다" in by_id(floating, 6)["reason"]
+    assert floating["place"]["basis"].startswith("필지 PNU") and floating["place"]["city"] == "충주시"

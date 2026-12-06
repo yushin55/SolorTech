@@ -104,7 +104,7 @@ def test_land_use_decides_protection_and_farmland(offline, monkeypatch):  # noqa
     assert result["connections"]["vworld"] == "ok"
     assert by_id(result, 10)["result"] == "BLOCK" and "농업진흥구역" in by_id(result, 10)["reason"]
     assert "농림지역" in by_id(result, 10)["reason"] and "연결 전" not in by_id(result, 10)["reason"]
-    assert by_id(result, 2)["result"] == "CONSULT" and "개발제한구역(저촉" in by_id(result, 2)["reason"]
+    assert by_id(result, 2)["result"] == "CONSULT" and "개발제한구역입니다" in by_id(result, 2)["reason"]
     assert by_id(result, 4)["result"] == "PASS" and by_id(result, 5)["result"] == "PASS"
     assert "지목 전" in by_id(result, 1)["reason"]
     assert result["overall"] == "BLOCK"
@@ -309,3 +309,16 @@ def test_display_note_hides_calculation_memo():
 
     assert landuse.display_note("계획관리지역 나지·3만㎡ 미만은 소규모 환경영향평가 면제 판정에 사용") == ""
     assert landuse.display_note("판정 없음(PASS). 개발행위 규모 한도·환경영향평가 면적 계산에 사용") == ""
+
+
+def test_v36_place_from_pnu_and_screen_text():
+    from app import landuse, siting_review as sr
+
+    assert sr.place_from_pnu("4313025021100010000")[:2] == ("충청북도", "충주시")
+    assert sr.place_from_pnu("2635010100100010000")[0] == "부산광역시"
+    assert sr.place_from_pnu("5115010100100010000")[:2] == ("강원특별자치도", "강릉시")
+    zone = landuse.judge_row({"prposAreaDstrcCodeNm": "보전산지", "cnflcAt": "2"})
+    assert zone["display_note"].startswith("보전산지입니다") and "K" not in zone["display_note"]
+    assert landuse.judge_row({"prposAreaDstrcCodeNm": "준보전산지", "cnflcAt": "3"})["display_note"] == "준보전산지 경계에 접해 있습니다(참고)."
+    assert landuse.judge_row({"prposAreaDstrcCodeNm": "폐기물매립시설설치제한지역", "cnflcAt": "1"}) is None
+    assert landuse.judge_row({"prposAreaDstrcCodeNm": "전통사찰보존구역", "cnflcAt": "1"})["item"] == 2

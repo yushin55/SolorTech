@@ -1,6 +1,6 @@
 """태양광 입지 1차 판정 (항목 1~12).
 
-Rules follow the team's 「태양광 입지판정 법령정리 웹개발용」 35판 (2026-12-04; 조례값 부록 A는 25판). Every
+Rules follow the team's 「태양광 입지판정 법령정리 웹개발용」 36판 (2026-12-06; 조례값 부록 A는 25판, 35판 대조). Every
 result is a *1차 검토 결과*: data that is missing or not yet connected is reported
 as CHECK, never as PASS. Grades: BLOCK > COND > CONSULT > CHECK > PASS (INFO is
 shown but never decides the overall result).
@@ -8,7 +8,9 @@ shown but never decides the overall result).
 
 import logging
 import math
+import json
 import os
+from pathlib import Path
 import threading
 import time
 from collections import OrderedDict
@@ -29,11 +31,12 @@ RANK = {"BLOCK": 5, "COND": 4, "CONSULT": 3, "CHECK": 2, "PASS": 1, "INFO": 0, "
 LABELS = {"BLOCK": "설치 불가", "COND": "조건부 가능", "CONSULT": "기관 협의·심의 필요",
           "CHECK": "조례·현장 확인 필요", "INFO": "참고", "PASS": "문제 없음", "UNJUDGED": "미판정"}
 NO_LAND_USE = "토지이용계획(VWorld)을 받지 못해 판정하지 않았습니다(미판정)."
-REGIONAL_PASS = ("경기기후플랫폼 규제 레이어와 겹치지 않습니다.", "경기 상수원보호구역 레이어와 겹치지 않습니다.")
+REGIONAL_PASS = ("경기기후플랫폼 규제 레이어와 겹치지 않습니다.", "경기 상수원보호구역 레이어와 겹치지 않습니다.",
+                 "토지이용계획확인서로 보호구역 여부를 확인하세요.")
 DISCLAIMER = ("1차 검토 결과입니다. 개발행위허가 등은 허가권자의 재량 판단이 들어가므로 최종 허가 여부는 "
               "해당 시·군 사전협의로 확인해야 합니다. 법률 자문이 아닙니다.")
-AS_OF = "2026-12-04"
-SOURCE = "태양광 입지판정 법령정리(웹개발용) 35판 · 2026-12-04 · 매칭표 K01~K113 / 조례값: " + siting_ordinances.SOURCE
+AS_OF = "2026-12-06"
+SOURCE = "태양광 입지판정 법령정리(웹개발용) 36판 · 2026-12-06 · 매칭표 K01~K165 / 조례값: " + siting_ordinances.SOURCE
 
 # 34판: 허가권자를 실제 기관 이름으로. PNU 앞 2자리(시·도 코드) 또는 역지오코딩 시·도 이름으로 정한다.
 SIDO_BY_CODE = {"11": "서울특별시", "26": "부산광역시", "27": "대구광역시", "28": "인천광역시", "29": "광주광역시",
@@ -126,6 +129,24 @@ def _nearest_city(latitude, longitude):
             if best is None or distance < best[0]:
                 best = (distance, province, name)
     return best
+
+
+_SIGUNGU = None
+
+
+def place_from_pnu(pnu):
+    """(province, city, basis) from PNU 앞 5자리(시군구 코드) — 36판: 역지오코딩·중심점보다 우선."""
+    global _SIGUNGU
+    if not pnu or len(str(pnu)) < 5:
+        return None
+    if _SIGUNGU is None:
+        _SIGUNGU = json.loads(Path(__file__).with_name("sigungu_codes.json").read_text(encoding="utf-8"))
+    found = _SIGUNGU.get(str(pnu)[:5])
+    if not found:
+        return None
+    province, name = found
+    city = (name or province).split()[0]
+    return siting_ordinances.province_key(province), city, f"필지 PNU 시군구 코드({str(pnu)[:5]})"
 
 
 def locate(latitude, longitude):
@@ -336,8 +357,10 @@ def slope_item(site, ordinance, site_type):
     manual = ["측량 기반 평균경사도조사서(허가 판단 기준)", "지목(임야·산지 여부)"]
     text = f"DEM 평균경사도 약 {mean:.1f}°(최대 {steepest:.1f}°)"
     if limit and mean >= limit:
-        return item(8, "경사도·지형", "BLOCK", f"{text} — {ordinance['name']} 일반 개발행위허가 기준 {limit:g}° 이상입니다. "
-                    "위원회 심의로 예외가 가능한 시·군도 있습니다.", basis, manual=manual, data=data)
+        # 36판: 90m DEM 결과로는 BLOCK을 내지 않는다(5m DEM 연결 후 BLOCK 가능).
+        return item(8, "경사도·지형", "CHECK", f"{text}로 {ordinance['name']} 일반 개발행위허가 기준({limit:g}°)을 넘는 것으로 "
+                    "계산됩니다. 90m 격자 표고 자료라 측량 평균경사도로 확인해야 하며, 확인되면 설치할 수 없습니다.",
+                    basis, manual=manual, data=data)
     if mean > 15:
         return item(8, "경사도·지형", "CHECK", f"{text} — 산지(임야)라면 태양광 산지일시사용 기준 15° 초과로 불가입니다.",
                     basis, manual=manual, data=data)
@@ -395,7 +418,10 @@ def _apply_land_use(items, land, floating):
     parcels = land["parcels"]
 
     def describe(rows):
-        return ", ".join(f"{zone['name']}({zone['relation'] or '관계 미상'}·{zone['result']})" for zone in rows)
+        # 36판: 화면 문구는 매칭표 D열(사용자 화면 문구)을 그대로, 개발자 메모·코드는 내보내지 않는다.
+        texts = [zone.get("display_note") or f"{zone['name']}({zone['relation'] or '관계 미상'})"
+                 for zone in rows if zone.get("display_note") or zone["result"] != "PASS"]
+        return " ".join(dict.fromkeys(text if text.endswith((".", ")")) else text + "." for text in texts))
 
     def escalate(number, rows, none_text=None):
         row = by_id[number]
@@ -403,7 +429,7 @@ def _apply_land_use(items, land, floating):
         if none_text and rows and len(info) == len(rows):
             # '접함' 같은 참고(INFO) 구역만 있으면 해당 없음 문장에 참고로만 붙인다.
             escalate(number, [], none_text)
-            row["reason"] += f" 참고: {describe(info)}."
+            row["reason"] += f" 참고: {describe(info)}"
             return
         if rows and row["result"] == "UNJUDGED":
             row["reason"] = row["reason"].replace(NO_LAND_USE, "").strip()
@@ -414,9 +440,7 @@ def _apply_land_use(items, land, floating):
         if rows:
             worst = max((zone["result"] for zone in rows), key=RANK.get)
             row["result"] = _stricter(row["result"], worst)
-            row["reason"] = f"{row['reason']} 토지이용계획: {describe(rows)}.".strip()
-            notes = [f"{zone['name']}: {zone['display_note']}" for zone in rows if zone.get("display_note")]
-            row["conditions_to_pass"] = list(dict.fromkeys(row["conditions_to_pass"] + notes))
+            row["reason"] = f"{row['reason']} {describe(rows)}".strip()
         elif none_text and row["result"] in ("CHECK", "UNJUDGED", "PASS"):
             # 전국 자료(VWorld)로 판정했으면 지역 자료 문장(경기 레이어)은 빼서 혼동을 막는다(26판 0-1-1).
             row["result"], row["reason"] = "PASS", none_text
@@ -511,7 +535,7 @@ def _apply_land_use(items, land, floating):
 
 
 # 10-A 공통 기준: 조례에 생태자연도 1등급 보전(개발행위 불가)이 있는 곳(35판, 홍성은 2·3등급만 허용).
-ECOLOGY_GRADE1_BLOCK = {"서울특별시", "하남시", "경주시", "청도군", "칠곡군", "양양군", "홍성군"}
+ECOLOGY_GRADE1_BLOCK = {"하남시", "경주시", "청도군", "칠곡군", "양양군", "홍성군"}  # 서울은 비오톱 기준(36판)
 
 
 def _apply_ecology_and_landslide(items, site, land, ordinance=None):
@@ -528,14 +552,24 @@ def _apply_ecology_and_landslide(items, site, land, ordinance=None):
                           if not ecology.configured() else " 생태자연도 등급을 받지 못해 미판정입니다.")
         eia["needs_manual_check"] = list(dict.fromkeys(eia["needs_manual_check"] + ["생태자연도 등급(환경공간정보서비스 EGIS)"]))
     elif eco["grade"] in (1, 2):
-        text = {1: "생태자연도 1등급 권역과 겹칩니다. 조례에 1등급 불가 규정이 있으면 설치할 수 없고, 환경영향평가 대상이면 회피지역입니다.",
+        text = {1: "생태자연도 1등급 권역과 겹칩니다.",
                 2: "생태자연도 2등급 권역과 겹칩니다. 환경영향평가 대상이면 식생 등급에 따라 회피 또는 신중 검토 대상입니다."}[eco["grade"]]
         if eco["vegetation"]:
             text += f" 식생 평가 등급: {', '.join(eco['vegetation'])}."
         place = (ordinance or {}).get("name")
-        if eco["grade"] == 1 and place in ECOLOGY_GRADE1_BLOCK:
+        if eco["grade"] == 1 and place == "서울특별시":
+            # 36판: 서울은 생태자연도가 아니라 도시생태현황(비오톱) 1등급 기준
+            eia["result"] = _stricter(eia["result"], "CHECK")
+            text += (" 서울특별시 조례는 생태자연도가 아니라 도시생태현황(비오톱) 1등급 토지의 개발을 제한합니다. "
+                     "비오톱 등급을 서울시 도시생태현황도로 확인해야 합니다.")
+        elif eco["grade"] == 1 and place in ECOLOGY_GRADE1_BLOCK:
             eia["result"] = _stricter(eia["result"], "BLOCK")
-            text += f" {place} 조례가 생태자연도 1등급 지역을 보전하도록 정해 설치할 수 없습니다."
+            text += f" {place} 조례가 생태자연도 1등급 지역의 개발을 제한해 설치할 수 없습니다."
+        elif eco["grade"] == 1:
+            # 36판: 조건문으로 끝내지 않고 확정 문구
+            text += (f" {place or '이 시·군'} 조례에는 생태자연도 1등급 입지 제한이 없습니다. "
+                     "소규모 환경영향평가 대상이면 협의 지침상 회피지역입니다.")
+            eia["result"] = _stricter(eia["result"], "CHECK")
         else:
             eia["result"] = _stricter(eia["result"], "CHECK")
         eia["reason"] += " " + text
@@ -587,8 +621,10 @@ def _soften_shore_for_floating(items):
     row = next(row for row in items if row["id"] == 10)
     if row["result"] in ("BLOCK", "COND", "CONSULT"):
         row["result"], row["label"] = "CHECK", LABELS["CHECK"]
-        row["reason"] += (" 수상 경계가 물가 필지와 겹쳐 나온 육상 구역입니다. 패널은 수면에 두고, 계류·전기실·진입로 등 "
-                          "육상 시설이 이 필지에 들어가면 해당 허가(산지일시사용·농지 전용 등)가 필요합니다.")
+        row["reason"] += (" 사업구역 중 육지는 패널을 두지 않는 것으로 보았습니다. 인버터·관리동 등 육상 시설을 이곳에 두면 "
+                          "산지일시사용허가(준보전산지만 가능, 공익용·임업용산지는 불가) 또는 농지전용허가가 필요합니다.")
+        if any(word in row["reason"] for word in ("보전산지입니다", "공익용산지", "임업용산지입니다")):
+            row["reason"] += " 공익용·임업용산지 부분에는 육상 시설을 둘 수 없습니다."
         row["needs_manual_check"] = list(dict.fromkeys(row.get("needs_manual_check", []) + ["육상 시설(계류·전기실) 위치"]))
 
 
@@ -603,7 +639,8 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
         site = land["point_parcel"]  # 점만 찍었으면 그 필지 경계로 판정
     area = abs(_projected(site).area)
     floating = site_type == "floating"
-    province, city, place_basis = locate(target["latitude"], target["longitude"])
+    first_pnu = next((p.get("pnu") for p in land.get("parcels", []) if p.get("pnu")), None)
+    province, city, place_basis = place_from_pnu(first_pnu) or locate(target["latitude"], target["longitude"])
     ordinance = siting_ordinances.lookup(province, city) if province else None
     gg = _gyeonggi({"latitude": target["latitude"], "longitude": target["longitude"], "geometry": geometry})
     overlaps = [row["label"] for row in gg.get("items", []) if row.get("status") == "overlap"]
@@ -659,10 +696,12 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     if floating:
         rule = ordinance and ordinance.get("floating_rule")
         if rule and rule["result"] in ("BLOCK", "COND"):
-            items.append(item(6, "하천구역·수면", rule["result"], f"{ordinance['name']} 조례: {rule['text']}.",
+            items.append(item(6, "하천구역·수면", rule["result"], f"{ordinance['name']} 조례: {rule['text']}. "
+                              "이격이 아닌 입지 기준이라 법 개정 후에도 유효합니다(조례 개정 여부는 시·군에 확인).",
                               [law("하천법", "제33조"), law("농어촌정비법", "제23조")], submit_to=f"{ordinance['name']}·수면관리자"))
         else:
-            extra = f" {ordinance['name']} 조례: {rule['text']}." if rule else ""
+            extra = (f" 참고: {ordinance['name']} 조례 — {rule['text']}"
+                     + ("(재생에너지법 제27조의3 범위 밖이라 판정에 쓰지 않음)." if "구 조례" in rule["text"] else ".")) if rule else ""
             items.append(item(6, "하천구역·수면", "CONSULT", "수면 관리주체(하천관리청·K-water·농어촌공사·공유수면관리청)의 점용·사용 허가와 "
                               "수면 사용권이 필요합니다. 협착부·수충부·합류부, 취수탑·보 인근은 피해야 합니다." + extra,
                               [law("하천법", "제33조"), law("공유수면관리및매립에관한법률", "제8조"), law("농어촌정비법", "제23조")],
@@ -678,7 +717,6 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     # 8 경사도
     items.append(slope_item(site, ordinance, site_type))
     # 9 발전사업 허가 (34판: 실제 기관 이름; 필지 PNU가 오면 그것으로 시·도를 정한다)
-    first_pnu = next((p.get("pnu") for p in land.get("parcels", []) if p.get("pnu")), None)
     items.append(permit_item(capacity_kw, province, first_pnu))
     # 10 개발행위허가·농지·산지
     items.append(item(10, "개발행위허가·산지·농지", "INFO" if floating else "UNJUDGED",
@@ -721,6 +759,25 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
     if floating:
         _soften_shore_for_floating(items)
 
+    scope_note = ""
+    if land["status"] == "ok" and not land.get("parcels"):
+        # 36판: 클릭 지점에 지적 필지가 없으면(바다 등) 모든 항목 미판정 + 판정 범위 밖. 기본 면적으로 계산하지 않는다.
+        for row in items:
+            row.update(result="UNJUDGED", label=LABELS["UNJUDGED"], conditions_to_pass=[],
+                       reason="이 위치에는 지적 필지가 없어 판정 범위 밖입니다(바다·미등록 수면 등). "
+                              "해상 태양광은 이 서비스의 판정 범위가 아닙니다.")
+        scope_note = "판정 범위 밖"
+    elif floating and land["status"] == "ok" and land.get("parcels"):
+        water_categories = {"유", "천", "구"}
+        categories = {p.get("category") for p in land["parcels"]}
+        water_zones = [z for z in land.get("zones", []) if z.get("code") in ("K09", "K10", "K11", "K12", "K112", "K114")
+                       and z.get("relation") == "포함"]
+        if not (categories & water_categories) and not water_zones:
+            row = next(r for r in items if r["id"] == 6)
+            shown = ", ".join(sorted(c for c in categories if c)) or "미확인"
+            row.update(result="CHECK", label=LABELS["CHECK"], conditions_to_pass=[],
+                       reason=f"선택한 위치가 수면이 아닙니다(지목 {shown}). 지도에서 수면을 다시 고르거나 사업 유형을 지상으로 바꾸세요.")
+
     decisive = [row for row in items if row["result"] not in ("INFO", "UNJUDGED")]
     overall = max(decisive, key=lambda row: RANK[row["result"]])["result"] if decisive else "PASS"
     unjudged = [row["id"] for row in items if row["result"] == "UNJUDGED"]
@@ -728,7 +785,7 @@ def review(target, site_type="floating", capacity_kw=None, project=None):
             "area_m2": round(area, 1), "capacity_kw": capacity_kw,
             "place": {"province": province, "city": city, "basis": place_basis,
                       "ordinance": ordinance and {k: ordinance[k] for k in ("name", "tiers", "slope_limit_deg", "note", "floating_rule")}},
-            "overall": overall, "overall_label": LABELS[overall] + (f" · 미판정 {len(unjudged)}개 항목" if unjudged else ""),
+            "overall": overall, "overall_label": (scope_note or LABELS[overall]) + (f" · 미판정 {len(unjudged)}개 항목" if unjudged else ""),
             "unjudged": unjudged, "items": items,
             "disclaimer": DISCLAIMER, "source": SOURCE,
             "land_use": {key: value for key, value in land.items() if key != "point_parcel"},
